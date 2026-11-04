@@ -1,4 +1,4 @@
-# API Reference — Axon Charts v1.7.1
+# API Reference — Axon Charts v1.7.2
 
 This document provides the complete API surface for the Axon Charts library. The library exposes an `AxonCharts` global (when loaded via script tag) or named exports (when used as an ES module).
 
@@ -137,7 +137,7 @@ Returns a structured JSON object with current viewport state, visible bars, pric
   },
   state: {
     id: 'ax-a1b2c3',
-    version: '1.7.1',
+    version: '1.7.2',
     totalBars: 150,
     isAutoScrolling: true,
     seriesType: 'candlestick',
@@ -1890,7 +1890,7 @@ Axon Charts automatically registers in `window.__AXON_CHARTS__` for AI agent dis
 ```javascript
 // Global registry structure
 window.__AXON_CHARTS__ = {
-  version: '1.7.1',
+  version: '1.7.2',
   charts: {
     'ax-a1b2c3': chartInstance,   // Keyed by axonId
     'btc-usdt': chartInstance       // User-provided context.id

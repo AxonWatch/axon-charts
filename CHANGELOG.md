@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.7.2] - UNRELEASED
+## [1.7.2] - 2026-10-07
 
 ### Fixed — hidden-container resize corruption (viewport jumping hours into the future)
 - **Consumer-reported**: a chart panned back in history whose container was hidden (`display:none` — ResizeObserver drives a 0px content rect) then re-shown ended up with its visible window sitting hours into the future, with no data change. Reproduced live on 1.7.1.
