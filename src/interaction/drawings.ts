@@ -53,8 +53,6 @@ export class DrawingInteraction {
   private dragStartAnchor: { time: number; price: number; barIndex: number } | null = null;
   /** Original drawing snapshot at drag start (for two-point body drag + revert). */
   private dragStartDrawing: Drawing | null = null;
-  /** True once any move actually mutated the drawing during this drag. */
-  private dragMutated: boolean = false;
   /** Drawing id + handle id under the cursor (for cursor styling), or null. */
   private hoverDrawingId: string | null = null;
   private hoverHandleId: string | null = null;
@@ -150,7 +148,6 @@ export class DrawingInteraction {
     this.dragHandleId = handleId;
     this.dragStartAnchor = screenToAnchor(this.chart, x, y);
     this.dragStartDrawing = { ...drawing, data: drawing.data ? { ...drawing.data } : undefined };
-    this.dragMutated = false;
     this.chart.selectDrawing(drawingId);
     return true;
   }
@@ -230,20 +227,30 @@ export class DrawingInteraction {
       const current = this.chart.getDrawings().find(d => d.id === this.dragDrawingId);
       const before = this.dragStartDrawing;
       if (current) {
-        if (this.dragMutated) {
+        if (this.hasNetChange(current, before)) {
           if (!this.emit('end', current, before, this.dragHandleId)) {
             // 'end' veto → revert to the start snapshot, then signal cancel.
             this.chart.replaceDrawing(current.id, before);
             this.emit('cancel', before, before, this.dragHandleId);
           }
         } else {
-          // Click without movement: no commit event; report a cancel no-op.
+          // No net change — a plain click, or a drag that returned to its
+          // starting coordinates: no commit event; report a cancel no-op.
+          // (A host committing on 'end' must never see a phantom modification.)
           this.chart.replaceDrawing(current.id, before);
           this.emit('cancel', before, before, this.dragHandleId);
         }
       }
     }
     this.resetDragState();
+  }
+
+  /** True when any drag-addressable coordinate differs from the start snapshot. */
+  private hasNetChange(current: Drawing, before: Drawing): boolean {
+    return current.time !== before.time
+      || current.price !== before.price
+      || current.time2 !== before.time2
+      || current.price2 !== before.price2;
   }
 
   /**
@@ -285,7 +292,6 @@ export class DrawingInteraction {
     this.dragHandleId = null;
     this.dragStartAnchor = null;
     this.dragStartDrawing = null;
-    this.dragMutated = false;
   }
 
   // ── Drag application ──────────────────────────────────────────
@@ -366,9 +372,6 @@ export class DrawingInteraction {
         return;
       }
 
-      // Any coordinate move counts as a mutation, even one that lands on
-      // the same pixels — hosts decide what "changed" means from the payload.
-      this.dragMutated = true;
       this.chart.updateDrawing(drawing.id, updates);
     }
   }

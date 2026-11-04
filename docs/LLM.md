@@ -370,6 +370,20 @@ emit events; there is no hidden third channel. Veto semantics let the host
 enforce policy before state changes: return `false` on `start`/`move`/`end`
 to refuse, and on `delete` to protect host-managed drawings.
 
+**Lifecycle contract (mirror it, don't timeout):** every `start` ends in
+exactly one `end` or `cancel`; `delete` is standalone; `destroy()` is silent
+(no callbacks during or after teardown). Payloads are cloned and
+JSON-serializable; `after` aliases `drawing` for coordinate phases and is
+`null` for `delete`.
+
+| Phase | `drawing` holds | `before` holds |
+|-------|-----------------|----------------|
+| `start` | drag-start state (= `before`) | same |
+| `move` | post-move state | drag-start snapshot |
+| `end` | final state | drag-start snapshot |
+| `cancel` | restored (pre-drag) state | drag-start snapshot |
+| `delete` | the drawing about to be removed | same |
+
 ---
 
 ## 3. Reacting to Chart Events

@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 - **Interactive drawing edits are observable**: dragging a drawing (mouse or touch) and deleting it via Delete/Backspace now emit `onDrawingChange` with a `{ phase, drawing, before, after, handle }` payload in the established callback family (same shape as `onCrosshairMove`/`onDataUpdate`). Programmatic mutations (`updateDrawing`, `replaceDrawing`, `removeDrawing`, `loadState`, `addDrawing`) stay silent.
 - **Phases:** `start` (drag began), `move` (each coordinate update), `end` (finished with changes), `cancel` (concluded without a committed change: Escape, pointer-cancel, a click with no movement, or a vetoed `end`), `delete` (interactive removal).
 - **Vetoes** — return `false`: `start` refuses the drag entirely; `move` discards that single move; `end` reverts to the drag-start snapshot (then `cancel` fires) for invalid drops; `delete` keeps the drawing — a host-managed order line can no longer be silently removed while its order stays live.
-- **Click-without-movement** emits `start` → `cancel` and never `end`, so commit-style handlers cannot fire a spurious "modified" on a plain click.
+- **No-net-change gestures never commit:** a plain click emits `start` → `cancel` and never `end`; a drag that returns to its starting coordinates also ends in `cancel` (a host committing only on `end` can never see a phantom modification).
 - **Escape mid-drag now reverts** the drawing to its pre-drag state (it previously left it wherever the drag reached) and reports `cancel`.
 - New public `chart.replaceDrawing(id, drawing)` — whole-object replacement (no merge) keeping z-order; the revert primitive, also usable by hosts to restore saved snapshots verbatim.
 
@@ -35,7 +35,7 @@ All notable changes to this project will be documented in this file.
 - The `globalThis.__PILL_DEBUG__` console-log hook (shipped in 1.7.2) and the `__pillBegin`/`__pillEnd` harness markers are gone from the pill code; the bundle no longer carries test scaffolding.
 
 ### Technical
-- Bundle: 48812 → **49606 bytes gzipped (+794 vs 1.7.2)**. Build + typecheck green; fake-DOM verification matrix: full phase sequence with stable `before`; start/move/end/delete vetoes; click-without-move → `start,cancel` (no `end`); Escape revert; programmatic-silence; axis locks for order/hline/position; touch drag consumes vs pans; pill left/right/override/default placement and independent lanes; debug-free bundle; plus all 1.7.2 regressions (pills, resize suite, event contract, sub-pane budget).
+- Bundle: 48812 → **49630 bytes gzipped (+818 vs 1.7.2)**. Build + typecheck green; fake-DOM verification matrix: full phase sequence with stable `before`; start/move/end/delete vetoes; click-without-move → `start,cancel` (no `end`); Escape revert; programmatic-silence; axis locks for order/hline/position; touch drag consumes vs pans; pill left/right/override/default placement and independent lanes; debug-free bundle; plus all 1.7.2 regressions (pills, resize suite, event contract, sub-pane budget).
 
 ## [1.7.2] - 2026-10-07
 
