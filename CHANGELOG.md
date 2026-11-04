@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.2] - UNRELEASED
+
+### Fixed — level-pill label system for trading drawings (was: truncated axis-column labels)
+- **Consumer-reported display bug**: `position`/`order` labels drew their text into the PRICE-AXIS column (`fillRect(chartW, …, axisWidth, h)` + right-aligned text). The strings (`"SELL LIMIT 0.0157 @ 77001.2"` ≈ 200px) never fit the ~60px column — text overflowed left over the candles behind a nearly invisible 18%-alpha box, and on the right the string was cut mid-glyph (price silently missing from the label). SL/TP values existed only as unlabeled dashed lines, and liquidation-price lines had no label support at all.
+- **New shared pill system** (`drawings/LevelLabel.ts`): price-level labels are now auto-measured, right-aligned pills drawn INSIDE the plot area (10px right pad) — never truncated, never shift the axis layout. Solid 90%-alpha fill in the line's color with luminance-chosen dark/near-white text for readable contrast.
+- **Per-level pills**: position renders a separate pill per level — entry (`"SIDE qty @ entry"` + live signed PnL as the second line), `SL <price>`, `TP <price>`; order renders `"SIDE KIND qty @ price"`; position_closed renders `"SIDE qty in:entry out:exit"` + realized PnL. PnL remains live (recomputed every frame including the `updateLastBarFast` path).
+- **Lane stacking**: overlapping pills (several positions/orders/levels near the same price) are stacked by pill height instead of colliding; off-scale levels (SL/TP outside the visible vertical range) are dropped rather than pinned falsely to the chart edge.
+- **`hline` is now the generic labeled price line** (library semantics-free; consumers own the meaning — TradingView-style primitives): optional `data.label` (verbatim pill text), `data.lineStyle` (`'dashed'` default — historical look preserved — `'dotted'`, `'solid'`), `data.showPrice` (append the formatted price, e.g. `label: 'LIQ'` + `showPrice` → `LIQ · 41,500.0`). A bare hline (no `data`) renders exactly as before — fully backward compatible.
+- **`data.label` custom text override** supported on position/order/position_closed pills as well (unchanged behavior when absent).
+- Hit-testing and drag handles unchanged; pill pass is display-only and runs inside the existing plot-area clip.
+- Bundle: 47708 → **48683 bytes gzipped** (+975). Build + typecheck green; verified with the fake-DOM harness: per-level pill content and placement, lane stacking of 3 positions at near-identical prices, `data.label` precedence, `data.lineStyle` variants, off-screen level dropping, bare-hline pixel identity, order pill fully inside the plot, and preserved v1.7.1 event + v1.7.0 sub-pane budget regressions.
+
 ## [1.7.1] - 2026-10-07
 
 ### Fixed — `onVisibleRangeChange` now fires from programmatic viewport APIs

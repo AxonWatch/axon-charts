@@ -307,6 +307,26 @@ chart.addDrawing({
   barIndex: 0, price: 95.00, color: '#ef4444'
 });
 
+```typescript
+// Labeled price lines — the generic hline primitive carries any custom
+// level: order fills (VWAP/TWAP), liquidation levels, alerts, etc.
+// The library stays semantic-free: the consumer names the level.
+chart.addDrawing({
+  id: 'vwap', type: 'hline', price: 42310.0, color: '#f59e0b',
+  data: { label: 'VWAP/TWAP order', lineStyle: 'dotted' }
+});
+chart.addDrawing({
+  id: 'liq', type: 'hline', price: 41500.0, color: '#E11D48',
+  data: { label: 'LIQ', showPrice: true, lineStyle: 'solid' }   // pill: "LIQ · 41,500.0"
+});
+
+// Custom pill text on trading drawings too (live PnL still appended on position):
+chart.addDrawing({
+  id: 'pos1', type: 'position', time: 1704067200000, price: 42150.5, color: '#3b82f6',
+  data: { side: 'long', qty: 0.5, sl: 41800, tp: 43000, label: 'CORE LONG' }
+});
+```
+
 // Remove or clear
 chart.removeDrawing('ann1');
 chart.clearDrawings();
@@ -468,6 +488,7 @@ CONTROL:
 
   chart.setOptions({ ... })   → any ChartOptions field
   chart.addDrawing({ ... })   → persistent annotations (arrow, label, hline, vline, position, position_closed, order, trendline, box, fib_retracement, measure, text, highlighter, custom)
+                                 — trading drawings render as right-aligned level pills (position entry/SL/TP + live PnL; order; closed position); hline becomes a labeled price line via data.label/lineStyle/showPrice
   chart.registerDrawingType(type, renderer) → add custom drawing type
 
   Position drawing example:

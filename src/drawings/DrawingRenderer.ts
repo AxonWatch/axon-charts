@@ -1,5 +1,6 @@
 import type { Drawing } from '../types/index.js';
 import type { IChart } from '../types/index.js';
+import type { DrawingPillSpec } from './LevelLabel.js';
 
 /**
  * A draggable handle on a drawing. Returned by DrawingRenderer.getHandles()
@@ -82,4 +83,16 @@ export interface DrawingRenderer<T extends Drawing = Drawing> {
    * the user can grab the body to move it) but can't be resized.
    */
   getHandles?(chart: IChart, drawing: T): DrawingHandle[];
+
+  /**
+   * Declare this drawing's price-level label pills (right-aligned,
+   * auto-measured, lane-stacked — see drawings/LevelLabel.ts).
+   *
+   * Optional integrator hook: renderDrawings() collects specs from all
+   * drawings in one pass, lane-assigns them, and draws them AFTER every
+   * renderer's render() call. Renderers that implement this hook must
+   * NOT draw their own label text inside render() — the pill pass owns
+   * all label pixels so stacking across drawings works.
+   */
+  getPills?(chart: IChart, drawing: T): DrawingPillSpec[];
 }

@@ -2,9 +2,8 @@ import type { Drawing } from '../types/index.js';
 import type { IChart } from '../types/index.js';
 import { priceToY } from '../utils/projection.js';
 import { resolveAnchor } from './anchor.js';
-import { hexToRgba, clampYToChartArea } from '../utils/style.js';
-import { LAYOUT } from '../core/layout.js';
 import type { DrawingRenderer, DrawingHandle } from './DrawingRenderer.js';
+import type { DrawingPillSpec } from './LevelLabel.js';
 
 /**
  * Order type codes → human-readable label prefixes.
@@ -23,7 +22,8 @@ const ORDER_KIND_LABELS: Record<string, string> = {
  *
  * Visualizes a resting limit/stop order that hasn't filled yet. Draws
  * a dashed horizontal line at the order price spanning the chart width,
- * with a right-axis label showing the order side, kind, qty, and price.
+ * with a right-aligned level pill (inside the plot area) showing the
+ * order side, kind, qty, and price.
  *
  * Complements the 'position' drawing type:
  *   - position = filled trade with entry marker + live PnL
@@ -68,9 +68,6 @@ export class OrderRenderer implements DrawingRenderer {
     }
 
     const side = d.data?.side ?? 'long';
-    const qty = d.data?.qty ?? 0;
-    const kind = d.data?.kind ?? 'limit';
-    const kindLabel = ORDER_KIND_LABELS[kind] ?? kind.toUpperCase();
 
     // Color: default to side-based (green for buy/long, red for sell/short),
     // overridable by drawing.color
@@ -91,33 +88,34 @@ export class OrderRenderer implements DrawingRenderer {
     ctx.lineTo(chartW, y);
     ctx.stroke();
     ctx.setLineDash([]);
+    // (b) Level pill — drawn by the shared pill pass via getPills()
+  }
 
-    // (b) Right-axis label box: "SIDE KIND qty @ price"
-    const labelH = 20;
-    const labelY = clampYToChartArea(y, chart, labelH);
-    const layout = chart.options.layout;
-
+  /**
+   * Level pill for the shared right-aligned pill pass:
+   * "SIDE KIND qty @ price" (data.label override respected).
+   */
+  public getPills(chart: IChart, d: Drawing): DrawingPillSpec[] {
+    if (d.price == null) return [];
+    const side = d.data?.side ?? 'long';
+    const qty = d.data?.qty ?? 0;
+    const kind = d.data?.kind ?? 'limit';
+    const kindLabel = ORDER_KIND_LABELS[kind] ?? kind.toUpperCase();
     const fmt = (p: number) => chart.priceFormatter.formatPrice(p);
+
     const sideStr = side === 'long' ? 'BUY' : 'SELL';
-    const labelText = `${sideStr} ${kindLabel} ${qty} @ ${fmt(d.price)}`;
+    const sideColor = side === 'long'
+      ? (chart.options.series.upColor ?? '#10B981')
+      : (chart.options.series.downColor ?? '#E11D48');
 
-    ctx.font = `${layout.fontSize}px ${layout.fontFamily}`;
-    const textW = ctx.measureText(labelText).width;
-    const paddedW = Math.min(axisWidth, textW + 12);
-
-    ctx.fillStyle = hexToRgba(lineColor, 0.18, layout.textColor);
-    ctx.fillRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-    ctx.strokeStyle = lineColor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-
-    ctx.fillStyle = lineColor;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(labelText, chart.state.w - LAYOUT.LABEL_OFFSET, labelY);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
+    return [
+      {
+        price: d.price,
+        lines: [d.data?.label ?? `${sideStr} ${kindLabel} ${qty} @ ${fmt(d.price)}`],
+        color: d.color ?? sideColor,
+        skipIfOffscreen: true
+      }
+    ];
   }
 
   hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {

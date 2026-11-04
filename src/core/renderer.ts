@@ -12,6 +12,7 @@ import { HeikenAshiRenderer } from '../series/HeikenAshiRenderer.js';
 import { HollowRenderer } from '../series/HollowRenderer.js';
 import { hexToRgba } from '../utils/style.js';
 import { getDrawingRenderer } from '../drawings/registry.js';
+import { collectDrawingPills, assignPillLanes, drawDrawingPills } from '../drawings/LevelLabel.js';
 import type { Overlay } from '../overlays/Overlay.js';
 import { getOverlayTypeName } from '../overlays/registry.js';
 
@@ -762,6 +763,16 @@ export class Renderer {
             ctx.globalAlpha = 1;
           }
         }
+      }
+    }
+
+    // Level pills (position entry/SL/TP, order, labeled hlines):
+    // pass 2 — collect specs from all drawings, lane-assign, draw.
+    // Runs INSIDE the plot-area clip so pills stay in visible ground.
+    if (!isCreating) {
+      const specs = collectDrawingPills(this.chart);
+      if (specs.length > 0) {
+        drawDrawingPills(ctx, this.chart, assignPillLanes(this.chart, specs));
       }
     }
 

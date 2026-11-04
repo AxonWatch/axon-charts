@@ -521,7 +521,7 @@ export interface DrawingData {
   // === Two-point drawings (trendline, box, fib, measure) ===
   /** Stroke width in pixels (default 1). */
   lineWidth?: number;
-  /** Stroke style (default 'solid'). */
+  /** Stroke style (default 'solid' for two-point drawings; 'dashed' for 'hline' — its historical look). */
   lineStyle?: 'solid' | 'dashed' | 'dotted';
   /** Extend the line beyond its anchors. Used by trendline. */
   extend?: 'none' | 'left' | 'right' | 'both';
@@ -549,6 +549,16 @@ export interface DrawingData {
   // === Label ===
   /** Show the formatted price at the anchor next to the label text. Default: false. */
   showPrice?: boolean;
+
+  // === Level pill (custom price-line label; hline / position / order) ===
+  /**
+   * Verbatim pill text for level labels (see drawings/LevelLabel.ts).
+   * On 'hline': absent → no pill, plain line (historical rendering).
+   * On 'position': overrides the generated "SIDE qty @ entry" text
+   * (live PnL is still appended as the pill's second line).
+   * On 'order': overrides the generated "SIDE KIND qty @ price" text.
+   */
+  label?: string;
 
   // === Custom (user-registered drawing types) ===
   [key: string]: unknown;

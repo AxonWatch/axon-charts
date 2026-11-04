@@ -2,9 +2,9 @@ import type { Drawing } from '../types/index.js';
 import type { IChart } from '../types/index.js';
 import { priceToY } from '../utils/projection.js';
 import { resolveAnchor } from './anchor.js';
-import { hexToRgba, clampYToChartArea } from '../utils/style.js';
-import { LAYOUT } from '../core/layout.js';
+import { hexToRgba } from '../utils/style.js';
 import type { DrawingRenderer, DrawingHandle } from './DrawingRenderer.js';
+import type { DrawingPillSpec } from './LevelLabel.js';
 
 /**
  * Renders a closed trading position — a trade that has been opened
@@ -22,7 +22,8 @@ import type { DrawingRenderer, DrawingHandle } from './DrawingRenderer.js';
  *       (shows the entry level during the trade's lifetime)
  *   (e) Exit dashed line — from exit X to right edge at exit price
  *       (shows where the trade closed)
- *   (f) Right-axis label box — two lines:
+ *   (f) Level pill (right-aligned inside the plot area, lane-stacked —
+ *       see drawings/LevelLabel.ts): provided by getPills().
  *         Line 1: 'SIDE qty  in:entryPrice  out:exitPrice'
  *         Line 2: realized PnL (green for profit, red for loss)
  *
@@ -115,42 +116,44 @@ export class PositionClosedRenderer implements DrawingRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // (f) Right-axis label box at the exit price Y
-    const labelH = 36;
-    const labelY = clampYToChartArea(exit.y, chart, labelH);
-    const layout = chart.options.layout;
+    // (f) Level pill at the exit price Y — drawn by the shared pill
+    //     pass via getPills() (right-aligned inside the plot area).
+  }
+
+  /**
+   * Level pill for the shared right-aligned pill pass:
+   * line 1 = "SIDE qty in:entry out:exit" (or data.label override),
+   * line 2 = realized PnL (green/red).
+   */
+  public getPills(chart: IChart, d: Drawing): DrawingPillSpec[] {
+    if (d.price == null || d.price2 == null) return [];
+    const side = d.data?.side ?? 'long';
+    const qty = d.data?.qty ?? 0;
+    const entryPrice = d.price;
+    const exitPrice = d.price2;
     const fmt = (p: number) => chart.priceFormatter.formatPrice(p);
 
-    ctx.fillStyle = hexToRgba(exitColor, 0.18, layout.textColor);
-    ctx.fillRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-    ctx.strokeStyle = exitColor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-
-    ctx.font = `${layout.fontSize ?? 12}px ${layout.fontFamily}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-
-    // Line 1: SIDE qty  in:entry  out:exit
-    ctx.fillStyle = entryColor;
-    const sideStr = side === 'long' ? 'LONG' : 'SHORT';
-    ctx.fillText(
-      `${sideStr} ${qty}  in:${fmt(entryPrice)}  out:${fmt(exitPrice)}`,
-      chart.state.w - LAYOUT.LABEL_OFFSET,
-      labelY - 8
-    );
-
-    // Line 2: realized PnL (green/red)
-    ctx.fillStyle = pnlColor;
+    const pnl = side === 'long'
+      ? (exitPrice - entryPrice) * qty
+      : (entryPrice - exitPrice) * qty;
     const pnlSign = pnl >= 0 ? '+' : '';
-    ctx.fillText(
-      `${pnlSign}${fmt(pnl)}`,
-      chart.state.w - LAYOUT.LABEL_OFFSET,
-      labelY + 8
-    );
+    const sideStr = side === 'long' ? 'LONG' : 'SHORT';
 
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
+    const sideColor = side === 'long'
+      ? (chart.options.series.upColor ?? '#10B981')
+      : (chart.options.series.downColor ?? '#E11D48');
+
+    return [
+      {
+        price: exitPrice,
+        lines: [
+          d.data?.label ?? `${sideStr} ${qty}  in:${fmt(entryPrice)}  out:${fmt(exitPrice)}`,
+          `${pnlSign}${fmt(pnl)}`
+        ],
+        color: d.color ?? sideColor,
+        skipIfOffscreen: true
+      }
+    ];
   }
 
   hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {

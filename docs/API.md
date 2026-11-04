@@ -325,6 +325,14 @@ interface DrawingData {
   status?: 'open' | 'closed' | 'pending' | 'working' | 'cancelled' | 'filled' | 'rejected';
   kind?: 'limit' | 'stop' | 'stop_limit' | 'market';   // Order type
 
+  // === Level pill (v1.7.2) — see "Level pills" below ===
+  /** Verbatim pill text override ('position'/'order': replaces the generated level line; 'hline': enables the pill itself). */
+  label?: string;
+  /** 'hline' only: line pattern. Default 'dashed' (historical look) — 'dotted' | 'solid' also supported. */
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  /** 'hline' only: append the formatted price to the pill text (e.g. label "LIQ" + showPrice → "LIQ · 41,500"). */
+  showPrice?: boolean;
+
   // Two-point drawings (trendline, box, fib, measure)
   lineWidth?: number;
   lineStyle?: 'solid' | 'dashed' | 'dotted';
@@ -349,9 +357,9 @@ interface DrawingData {
 | `arrow_up` | `{barIndex|time, price}` | Up-pointing filled triangle |
 | `arrow_down` | `{barIndex|time, price}` | Down-pointing filled triangle |
 | `label` | `{barIndex|time, price, data?}` | Boxed text annotation centered on anchor; optional price display (`data.showPrice`) |
-| `hline` | `{price}` | Horizontal dashed line spanning chart width |
+| `hline` | `{price}` | Horizontal reference line spanning chart width — the generic labeled price-line primitive (see Level pills below) |
 | `vline` | `{barIndex|time}` | Vertical dashed line spanning chart height |
-| `position` | `{barIndex|time, price, data}` | Trading position with live PnL, optional SL/TP |
+| `position` | `{barIndex|time, price, data}` | Trading position with live PnL, optional SL/TP (per-level pills) |
 | `trendline` | `{barIndex|time, price, barIndex2|time2, price2, data}` | 2-point line with optional extend/lineStyle/lineWidth + end label |
 | `box` | `{barIndex|time, price, barIndex2|time2, price2, data}` | 2-point rectangle (opposite corners) with fill + optional label |
 | `fib_retracement` | `{barIndex|time, price, barIndex2|time2, price2, data}` | Fibonacci retracement levels (0/23.6/38.2/50/61.8/78.6/100%) between a swing's two anchors |
@@ -372,19 +380,21 @@ Renders a trading position with live unrealized PnL. Designed for external tradi
 - One anchor: `time` (preferred) or `barIndex`
 
 **Optional fields:**
-- `data.sl` — stop-loss price (draws a dashed red horizontal line)
-- `data.tp` — take-profit price (draws a dashed green horizontal line)
+- `data.sl` — stop-loss price (draws a dashed red horizontal line + `SL <price>` level pill)
+- `data.tp` — take-profit price (draws a dashed green horizontal line + `TP <price>` level pill)
+- `data.label` — custom pill text override (replaces the generated `"SIDE qty @ entry"` line; live PnL is still the pill's second line)
 - `data.status` — `'open'` (default) / `'closed'` / `'pending'`
-- `color` — entry line and label color (PnL color is auto green/red)
+- `color` — entry line and pill color (PnL color is auto green/red)
 
 **Renders:**
 1. Entry marker — filled circle at `(entryBarX, entryPriceY)`
 2. Entry line — dashed, from entry bar's X to the right edge, at the entry price
 3. Stop-loss line — dashed red, full chart width (only if `data.sl` set)
 4. Take-profit line — dashed green, full chart width (only if `data.tp` set)
-5. Right-axis label box — two lines:
-   - Line 1: `"SIDE qty @ entryPrice"` (e.g. `"LONG 0.5 @ 42150.5"`)
-   - Line 2: signed PnL (green for profit, red for loss)
+5. Level pills, right-aligned INSIDE the plot area (never truncated, lane-stacked — see Level pills):
+   - Entry pill: `"SIDE qty @ entryPrice"` (e.g. `"LONG 0.5 @ 42150.5"`) with live signed PnL as the second line
+   - `SL <price>` pill at the SL line (when set)
+   - `TP <price>` pill at the TP line (when set)
 
 **PnL is live.** `renderDrawings()` runs on every frame, including the high-frequency `updateLastBarFast()` path, so the PnL label updates with each tick using `lastBar.close` as the current price.
 
@@ -438,8 +448,8 @@ Renders a closed trading position — a trade that was opened AND exited. Comple
 3. Connector line — dashed line from entry to exit (the trade's lifespan on the chart)
 4. Entry dashed line — from entry X to exit X at entry price (entry level during the trade)
 5. Exit dashed line — from exit X to right edge at exit price (where the trade closed)
-6. Right-axis label box — two lines:
-   - Line 1: `"SIDE qty  in:entryPrice  out:exitPrice"` (e.g. `"LONG 0.5  in:42150.5  out:42850.0"`)
+6. Level pill at the exit price Y, right-aligned inside the plot area:
+   - Line 1: `"SIDE qty  in:entryPrice  out:exitPrice"` (e.g. `"LONG 0.5  in:42150.5  out:42850.0"`) — `data.label` override supported
    - Line 2: realized PnL (green for profit, red for loss)
 
 **Realized PnL** is computed from the fixed entry and exit prices (the trade is closed, so PnL doesn't change):
@@ -459,6 +469,32 @@ chart.addDrawing({
 });
 // → renders "+350.0" realized PnL label (green)
 ```
+
+##### Level pills (label system for price-level drawings)
+
+All trading drawings (position / order / position_closed / labeled `hline`) share one pill system:
+
+- **Placement:** pills are drawn INSIDE the plot area, right-aligned with a 10px right margin. They are never drawn into the price-axis column, so chart layout (axis width) never shifts because of a label.
+- **Auto-measured:** pill width = text width + padding at the chart's `layout.fontSize`. Long text truncates nothing — the left edge clamps on very narrow charts instead of cutting glyphs.
+- **Solid, contrast-aware fill:** pill background = the drawing's line color at 90% opacity; text color is dark or near-white chosen by background luminance (readable on both bright and dark pill colors).
+- **Lane stacking:** pills from different drawings (and different levels of the same drawing) that would overlap vertically are stacked downward by pill height, so several positions/orders/levels near the same price stay readable.
+- **Off-screen levels are dropped** (SL/TP/liq outside the visible vertical scale) rather than clamped to a false position near the chart edge.
+
+**`hline` as a labeled price line** (the generic primitive — semantics belong to the consumer):
+
+```typescript
+// A custom level line (e.g. a VWAP/TWAP fill marker):
+chart.addDrawing({ id: 'vwap', type: 'hline', price: 42310.0, color: '#f59e0b',
+  data: { label: 'VWAP/TWAP order', lineStyle: 'dotted' } });
+
+// A liquidation level:
+chart.addDrawing({ id: 'liq', type: 'hline', price: 41500.0, color: '#E11D48',
+  data: { label: 'LIQ', showPrice: true, lineStyle: 'solid' } });  // pill: "LIQ · 41,500.0"
+```
+
+- Without `data`, `hline` renders exactly as before (dashed line, no pill) — fully backward compatible.
+- `data.label` overrides the generated text on position/order/position_closed too.
+- The pill pass is display-only; hit-testing and drag handles are unchanged.
 
 **Lifecycle pattern** — open → close:
 
@@ -494,10 +530,11 @@ Renders a pending order on the chart. Complements the `position` drawing — whe
 
 **Optional `data` fields:**
 - `data.status` — `'working'` (default) / `'cancelled'` / `'filled'` / `'rejected'`
+- `data.label` — custom pill text override (replaces the generated `"SIDE KIND qty @ price"`)
 
 **Renders:**
 1. Dashed horizontal line at the order price, from the anchor X to the right edge of the chart area
-2. Right-axis label box: `"SIDE KIND qty @ price"` (e.g. `"BUY LIMIT 0.5 @ 42150.5"`, `"SELL STOP 1.0 @ 41800"`)
+2. Level pill, right-aligned inside the plot area: `"SIDE KIND qty @ price"` (e.g. `"SELL LIMIT 0.0157 @ 77001.2"`) — auto-measured, never truncated
 
 **Color logic:** defaults to side-based (`series.upColor` for buy/long, `series.downColor` for sell/short); override with `drawing.color`.
 

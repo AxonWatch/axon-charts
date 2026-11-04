@@ -1,10 +1,9 @@
 import type { Drawing } from '../types/index.js';
 import type { IChart } from '../types/index.js';
 import { priceToY } from '../utils/projection.js';
-import { LAYOUT } from '../core/layout.js';
-import { hexToRgba, clampYToChartArea } from '../utils/style.js';
 import { resolveAnchor } from './anchor.js';
 import type { DrawingRenderer, DrawingHandle } from './DrawingRenderer.js';
+import type { DrawingPillSpec } from './LevelLabel.js';
 
 /**
  * Renders a trading position on the chart.
@@ -17,14 +16,17 @@ import type { DrawingRenderer, DrawingHandle } from './DrawingRenderer.js';
  *       (only drawn when data.sl is set); colored with series.downColor
  *   (d) Take-profit line — dashed line at the TP price, full chart width
  *       (only drawn when data.tp is set); colored with series.upColor
- *   (e) Right-axis label box — two-line label showing:
- *         Line 1: "SIDE qty @ entryPrice"  (e.g. "LONG 0.5 @ 42150.5")
- *         Line 2: signed PnL, color-coded green/red
+ *   (e) Level pills (right-aligned inside the plot area, lane-stacked;
+ *       see drawings/LevelLabel.ts) — provided by getPills():
+ *         Entry pill: "SIDE qty @ entryPrice" (or data.label override),
+ *             with the live signed PnL as the second line
+ *         SL pill: "SL <price>" at the SL level (when set)
+ *         TP pill: "TP <price>" at the TP level (when set)
  *
- * PnL is recomputed every render using the latest bar's close as the
- * current price. Because renderDrawings() runs on every frame (including
- * the high-frequency updateLastBarFast path), the PnL updates live with
- * each tick.
+ * PnL is recomputed every render via getPills() using the latest bar's
+ * close as the current price. Because renderDrawings() runs on every
+ * frame (including the high-frequency updateLastBarFast path), the PnL
+ * updates live with each tick.
  *
  * Anchoring: prefers `time` (stable across maxBars auto-cleanup) over
  * `barIndex` via resolveAnchor(). Returns without rendering if the
@@ -41,25 +43,10 @@ export class PositionRenderer implements DrawingRenderer {
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!anchor) return;
 
-    const { data, axisWidth } = chart.state;
-    const lastBar = data[data.length - 1];
-    if (!lastBar) return;
+    const { axisWidth } = chart.state;
+    if (chart.state.data.length === 0) return;
 
-    const currentPrice = lastBar.close;
-    const side = d.data?.side ?? 'long';
-    const qty = d.data?.qty ?? 0;
-    const entryPrice = d.price;
-
-    // PnL: long profits when price rises, short profits when price falls
-    const pnl = side === 'long'
-      ? (currentPrice - entryPrice) * qty
-      : (entryPrice - currentPrice) * qty;
-    const isProfit = pnl >= 0;
-
-    const entryColor = d.color;
-    const pnlColor = isProfit
-      ? (chart.options.series.upColor ?? '#10B981')
-      : (chart.options.series.downColor ?? '#E11D48');
+    const entryColor = d.color ?? '#3b82f6';
 
     const chartW = chart.state.w - axisWidth;
 
@@ -105,41 +92,70 @@ export class PositionRenderer implements DrawingRenderer {
       ctx.setLineDash([]);
     }
 
-    // (e) Right-axis label box — two lines: "SIDE qty @ entry" / signed PnL
-    const labelH = 36;
-    const labelY = clampYToChartArea(anchor.y, chart, labelH);
-
-    ctx.fillStyle = hexToRgba(entryColor, 0.18, chart.options.layout.textColor);
-    ctx.fillRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-    ctx.strokeStyle = entryColor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(chartW, labelY - labelH / 2, axisWidth, labelH);
-
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.font = `${chart.options.layout.fontSize}px ${chart.options.layout.fontFamily}`;
-    const fmt = (p: number) => chart.priceFormatter.formatPrice(p);
-
-    // Line 1: side, qty, entry price (entry color)
-    ctx.fillStyle = entryColor;
-    ctx.fillText(
-      `${side.toUpperCase()} ${qty} @ ${fmt(entryPrice)}`,
-      chart.state.w - LAYOUT.LABEL_OFFSET,
-      labelY - 8
-    );
-
-    // Line 2: signed PnL (green/red)
-    ctx.fillStyle = pnlColor;
-    const pnlSign = pnl >= 0 ? '+' : '';
-    ctx.fillText(
-      `${pnlSign}${fmt(pnl)}`,
-      chart.state.w - LAYOUT.LABEL_OFFSET,
-      labelY + 8
-    );
+    // (e) Level pills — drawn by the shared pill pass (renderer
+    //     renderDrawings() calls getPills(), lane-assigns and draws
+    //     AFTER all lines/markers so cross-drawing stacking works).
+    //     Entry pill: custom data.label, else "SIDE qty @ entry";
+    //     below it the live signed PnL (color-coded green/red).
+    //     SL/TP pills carry their own prices when those levels are set.
+    //     PnL is recomputed by getPills() every frame (getPills runs on
+    //     the high-frequency updateLastBarFast path too).
 
     // Reset text alignment (matches Renderer's pattern)
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+  }
+
+  /**
+   * Level pills for the shared right-aligned pill pass.
+   * Entry + PnL at the entry price; one pill per SL/TP level when set.
+   */
+  public getPills(chart: IChart, d: Drawing): DrawingPillSpec[] {
+    if (d.price == null) return [];
+    const lastBar = chart.state.data[chart.state.data.length - 1];
+    if (!lastBar) return [];
+
+    const currentPrice = lastBar.close;
+    const side = d.data?.side ?? 'long';
+    const qty = d.data?.qty ?? 0;
+    const entryPrice = d.price;
+    const fmt = (p: number) => chart.priceFormatter.formatPrice(p);
+
+    const entryText = d.data?.label ?? `${side.toUpperCase()} ${qty} @ ${fmt(entryPrice)}`;
+
+    const pills: DrawingPillSpec[] = [
+      {
+        price: entryPrice,
+        lines: [entryText],
+        color: d.color ?? '#3b82f6',
+        skipIfOffscreen: false
+      }
+    ];
+
+    // Live PnL rides below the entry text in the same pill (second line).
+    const pnl = side === 'long'
+      ? (currentPrice - entryPrice) * qty
+      : (entryPrice - currentPrice) * qty;
+    const pnlSign = pnl >= 0 ? '+' : '';
+    pills[0].lines.push(`${pnlSign}${fmt(pnl)}`);
+
+    if (d.data?.sl != null) {
+      pills.push({
+        price: d.data.sl,
+        lines: [`SL ${fmt(d.data.sl)}`],
+        color: chart.options.series.downColor ?? '#E11D48',
+        skipIfOffscreen: true
+      });
+    }
+    if (d.data?.tp != null) {
+      pills.push({
+        price: d.data.tp,
+        lines: [`TP ${fmt(d.data.tp)}`],
+        color: chart.options.series.upColor ?? '#10B981',
+        skipIfOffscreen: true
+      });
+    }
+    return pills;
   }
 
   hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
