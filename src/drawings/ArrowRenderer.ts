@@ -44,7 +44,7 @@ export class ArrowRenderer implements DrawingRenderer {
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price ?? 0 });
     if (!anchor) return false;
     // 10px box around the anchor (the arrow is ~10px tall)
-    return Math.abs(x - anchor.x) <= tolerance && Math.abs(y - anchor.y) <= 10;
+    return Math.abs(x - anchor.x) <= tolerance && Math.abs(y - anchor.y) <= Math.max(tolerance, 10);
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

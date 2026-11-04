@@ -170,7 +170,8 @@ export class TextRenderer implements DrawingRenderer {
     if (d.price == null) return false;
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!anchor) return false;
-    return Math.abs(x - anchor.x) <= 12 && Math.abs(y - anchor.y) <= 12;
+    const t = Math.max(tolerance, 12);
+    return Math.abs(x - anchor.x) <= t && Math.abs(y - anchor.y) <= t;
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

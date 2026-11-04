@@ -71,15 +71,27 @@ export class DrawingInteraction {
 
   // ── Event emission ────────────────────────────────────────────
 
+  /**
+   * Clone a drawing into a plain, JSON-serializable payload snapshot.
+   * Events NEVER expose the live drawing object or the internal
+   * revert snapshot — hosts (and LLM agents serializing payloads) may
+   * read or store these freely.
+   */
+  private cloneDrawing(d: Drawing): Drawing {
+    return { ...d, data: d.data ? { ...d.data } : undefined };
+  }
+
   private emit(phase: DrawingChangePhase, drawing: Drawing, before: Drawing, handle: string | null): boolean {
     const cb = this.chart.onDrawingChange;
     if (!cb) return true;
+    const snapshot = this.cloneDrawing(drawing);
     const event: DrawingChangeEvent = {
       phase,
-      drawing,
-      before,
-      after: phase === 'delete' ? null : drawing,
-      handle
+      drawing: snapshot,
+      before: this.cloneDrawing(before),
+      after: phase === 'delete' ? null : snapshot,
+      handle,
+      source: 'user'
     };
     return cb(event) !== false;
   }
@@ -123,8 +135,14 @@ export class DrawingInteraction {
     const drawing = this.chart.getDrawings().find(d => d.id === drawingId);
     if (!drawing) return false;
 
-    // 'start' veto: refuse the drag entirely — nothing moves, no selection change.
+    // Host-locked drawings are never interactive (no drag, no selection).
+    if (drawing.data?.locked === true) return false;
+
+    // 'start' veto: refuse the drag entirely — nothing moves, no selection
+    // change. The lifecycle invariant still holds: the emitted 'start' is
+    // immediately closed with exactly one 'cancel'.
     if (!this.emit('start', drawing, drawing, handleId)) {
+      this.emit('cancel', drawing, drawing, handleId);
       return true; // consume the gesture so the chart doesn't pan under a refused drag
     }
 
@@ -229,16 +247,31 @@ export class DrawingInteraction {
   }
 
   /**
-   * Cancel any in-progress drag (Escape, lost pointer, chart destroy).
-   * Restores the drawing to its drag-start snapshot and emits 'cancel'.
+   * Cancel any in-progress drag (Escape, lost pointer, blur, touchcancel,
+   * delete-mid-drag). Restores the drawing to its drag-start snapshot and
+   * emits exactly one 'cancel' whenever a drag was active — including
+   * before the first move (the lifecycle invariant: every 'start' gets
+   * exactly one terminal phase).
    */
   cancel(): void {
     if (this.dragDrawingId != null && this.dragStartDrawing != null) {
       const before = this.dragStartDrawing;
       this.chart.replaceDrawing(before.id, before);
-      if (this.dragMutated) {
-        this.emit('cancel', before, before, this.dragHandleId);
-      }
+      this.emit('cancel', before, before, this.dragHandleId);
+    }
+    this.resetDragState();
+    this.hoverDrawingId = null;
+    this.hoverHandleId = null;
+    this.hoverActive = false;
+  }
+
+  /**
+   * Silent teardown for chart destroy(): revert any in-progress drag and
+   * reset state WITHOUT emitting — no callbacks during or after teardown.
+   */
+  destroy(): void {
+    if (this.dragDrawingId != null && this.dragStartDrawing != null) {
+      this.chart.replaceDrawing(this.dragStartDrawing.id, this.dragStartDrawing);
     }
     this.resetDragState();
     this.hoverDrawingId = null;
@@ -362,6 +395,7 @@ export class DrawingInteraction {
     // Topmost first (last drawn = on top)
     for (let i = drawings.length - 1; i >= 0; i--) {
       const d = drawings[i];
+      if (d.data?.locked === true) continue;
       const renderer = getDrawingRenderer(d.type);
       if (!renderer?.getHandles) continue;
 
@@ -388,6 +422,7 @@ export class DrawingInteraction {
     const drawings = this.chart.getDrawings();
     for (let i = drawings.length - 1; i >= 0; i--) {
       const d = drawings[i];
+      if (d.data?.locked === true) continue;
       const renderer = getDrawingRenderer(d.type);
       if (!renderer?.hitTest) continue;
       if (renderer.hitTest(x, y, this.chart, d, tolerance)) {

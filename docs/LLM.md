@@ -325,6 +325,16 @@ chart.setOptions({ drawing: { pillAlign: 'left' } });
 chart.addDrawing({ id: 'liq2', type: 'hline', price: 41500.0, color: '#E11D48',
   data: { label: 'LIQ', showPrice: true, pillAlign: 'right' } });
 
+// Host-controlled levels: lock drawings users must not move (e.g. the entry
+// marker of a live position), while order levels stay draggable.
+chart.addDrawing({ id: 'pos-locked', type: 'position', time: 1704067200000, price: 42150.5,
+  color: '#3b82f6', data: { side: 'long', qty: 0.5, locked: true } });
+
+// Perp-style mark feed: the position pill's live PnL uses this price instead
+// of the latest bar close. Refresh it on every mark tick (a stale mark shows
+// a stale PnL):
+chart.updateDrawing('pos-1', { data: { ...chart.getDrawings().find(d => d.id === 'pos-1').data, markPrice: 42187.25 } });
+
 // Custom pill text on trading drawings too (live PnL still appended on position):
 chart.addDrawing({
   id: 'pos1', type: 'position', time: 1704067200000, price: 42150.5, color: '#3b82f6',
@@ -339,6 +349,26 @@ chart.clearDrawings();
 // Read back
 const drawings = chart.getDrawings();
 ```
+
+---
+
+### How an agent learns the user edited a drawing
+
+Two supported channels (document them to integrators):
+
+1. **Push** — subscribe `chart.onDrawingChange`. Payloads are plain JSON
+   snapshots (`drawing`, `before`, `after`, `phase`, `source`) and can be
+   forwarded verbatim into an agent turn/tool result. A host that wants an
+   agent to observe edits should funnel these into its message queue.
+2. **Pull** — `chart.getContext()` already includes the current `drawings`
+   array (with anchors, colors, and `data`). After any user edit, the next
+   context read reflects the new state; the event is the *notification* that
+   tells the agent when to re-read.
+
+`execute()` is the command channel (agent → chart) and deliberately does not
+emit events; there is no hidden third channel. Veto semantics let the host
+enforce policy before state changes: return `false` on `start`/`move`/`end`
+to refuse, and on `delete` to protect host-managed drawings.
 
 ---
 
@@ -581,6 +611,9 @@ REACT:
       (setVisibleRange/scrollToTime/fitContent/zoomIn/zoomOut/setBarSpacing — v1.7.1)
   chart.onDrawingChange = fn     → interactive drawing edits: start/move/end/cancel/delete
                                    (return false to veto; programmatic changes are silent)
+                                   Invariant: every start gets exactly one end|cancel; delete is
+                                   standalone; destroy() is silent. Payloads are JSON-safe clones
+                                   with {phase, drawing, before, after, handle, source:'user'}. 
   chart.onDataUpdate = fn        → fires on data mutation
   chart.onCandleClose = fn       → fires once per candle close
 

@@ -115,7 +115,9 @@ export class PositionRenderer implements DrawingRenderer {
     const lastBar = chart.state.data[chart.state.data.length - 1];
     if (!lastBar) return [];
 
-    const currentPrice = lastBar.close;
+    // Mark/current price for live PnL: host-provided mark override, else last close.
+    const mark = d.data?.markPrice;
+    const currentPrice: number = (typeof mark === 'number' && isFinite(mark)) ? mark : lastBar.close;
     const side = d.data?.side ?? 'long';
     const qty = d.data?.qty ?? 0;
     const entryPrice = d.price;

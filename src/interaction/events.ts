@@ -61,6 +61,8 @@ export class EventManager {
     mainCanvas.addEventListener('touchstart', this.handleTouchStart, { passive: false });
     mainCanvas.addEventListener('touchmove', this.handleTouchMove, { passive: false });
     mainCanvas.addEventListener('touchend', this.handleTouchEnd, { passive: false });
+    mainCanvas.addEventListener('touchcancel', this.handleTouchCancel, { passive: false });
+    window.addEventListener('blur', this.handleWindowBlur);
     mainCanvas.addEventListener('mouseleave', this.handleMouseLeave);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
     // Keyboard events (for drawing delete + escape)
@@ -80,6 +82,15 @@ export class EventManager {
     }
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
+      // Delete during an active drag counts as a cancel: the gesture wins
+      // over the destructive key, so the lifecycle closes with exactly one
+      // terminal phase and nothing is removed. A second press deletes.
+      if (this.drawingInteraction.isDragging()) {
+        e.preventDefault();
+        this.drawingInteraction.cancel();
+        this.chart.render();
+        return;
+      }
       const selectedId = this.chart.getSelectedDrawingId();
       if (selectedId != null) {
         const drawing = this.chart.getDrawings().find(d => d.id === selectedId);
@@ -89,13 +100,14 @@ export class EventManager {
         if (drawing && this.chart.onDrawingChange) {
           const allowed = this.chart.onDrawingChange({
             phase: 'delete',
-            drawing,
-            before: drawing,
+            drawing: { ...drawing, data: drawing.data ? { ...drawing.data } : undefined },
+            before: { ...drawing, data: drawing.data ? { ...drawing.data } : undefined },
             after: null,
-            handle: null
+            handle: null,
+            source: 'user'
           }) !== false;
           e.preventDefault();
-          if (!allowed) return;
+          if (!allowed) return; // vetoed: drawing + selection stay, nothing further fires
         } else {
           e.preventDefault();
         }
@@ -794,8 +806,15 @@ export class EventManager {
       this.isDragging = true;
       this.lastMouseX = e.touches[0].clientX;
     } else if (e.touches.length === 2) {
+      // A second finger escalates to pinch. If a drawing drag was in
+      // progress, close its lifecycle with a revert (cancel) — the
+      // invariant holds: every 'start' gets exactly one terminal phase.
+      if (this.touchDraggingDrawing) {
+        this.drawingInteraction.cancel();
+        this.chart.render();
+        this.touchDraggingDrawing = false;
+      }
       this.isDragging = false;
-      this.touchDraggingDrawing = false;
       this.lastTouchDistance = this.getTouchDistance(e.touches);
     }
   }
@@ -858,6 +877,26 @@ export class EventManager {
       this.touchDraggingDrawing = false;
     }
     if (e.touches.length === 0) this.isDragging = false;
+  }
+
+  /** OS-cancelled touch (call, gesture steal): unwind cleanly, one terminal phase. */
+  private handleTouchCancel = (): void => {
+    if (this.touchDraggingDrawing) {
+      this.drawingInteraction.cancel();
+      this.chart.render();
+    }
+    this.touchDraggingDrawing = false;
+    this.isDragging = false;
+  }
+
+  /** Window lost focus mid-gesture: no mouseup will arrive — unwind cleanly. */
+  private handleWindowBlur = (): void => {
+    if (this.drawingInteraction.isDragging()) {
+      this.drawingInteraction.cancel();
+      this.chart.render();
+    }
+    this.touchDraggingDrawing = false;
+    this.isDragging = false;
   }
 
   private getTouchDistance(touches: TouchList): number {
@@ -958,7 +997,8 @@ export class EventManager {
   }
 
   public destroy(): void {
-    this.drawingInteraction.cancel();
+    // Silent teardown: revert any in-progress drag with NO callbacks.
+    this.drawingInteraction.destroy();
     this.removeContextMenu();
     const mainCanvas = this.chart.mainCanvas;
     mainCanvas.removeEventListener('wheel', this.handleWheel);
@@ -970,6 +1010,8 @@ export class EventManager {
     mainCanvas.removeEventListener('touchstart', this.handleTouchStart);
     mainCanvas.removeEventListener('touchmove', this.handleTouchMove);
     mainCanvas.removeEventListener('touchend', this.handleTouchEnd);
+    mainCanvas.removeEventListener('touchcancel', this.handleTouchCancel);
+    window.removeEventListener('blur', this.handleWindowBlur);
     mainCanvas.removeEventListener('dblclick', this.handleDblClick);
     document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
     window.removeEventListener('keydown', this.handleKeyDown);

@@ -331,11 +331,12 @@ Complete configuration reference for all chart options. All options are optional
 
 ---
 
-## Drawing tools (1 option)
+## Drawing tools (2 options)
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `pillAlign` | `'left' \| 'right'` | `'right'` | Horizontal placement of level pills for trading drawings (position/order/hline/position_closed). Per-drawing override: `drawing.data.pillAlign`. |
+| `magnet` | `boolean` | `false` | Snap drawing anchors to the nearest OHLC of the bar under the cursor. |
+| `pillAlign` | `'left' \| 'right'` | `'right'` | Horizontal placement of level pills for trading drawings (position/order/hline/position_closed). Per-drawing override: `drawing.data.pillAlign`. Repaints immediately via `setOptions`. |
 
 ---
 

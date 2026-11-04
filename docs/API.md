@@ -340,6 +340,10 @@ interface DrawingData {
   showPrice?: boolean;
   /** Level-pill horizontal placement override: 'left' | 'right' (chart default: options.drawing.pillAlign, itself 'right'). */
   pillAlign?: 'left' | 'right';
+  /** Host lock — true makes the drawing non-interactive (no hover, drag, click selection or delete-key target). */
+  locked?: boolean;
+  /** 'position' only: mark/current price for the PnL pill (instead of latest bar close). Refresh via updateDrawing. */
+  markPrice?: number;
 
   // Two-point drawings (trendline, box, fib, measure)
   lineWidth?: number;
@@ -500,6 +504,7 @@ chart.addDrawing({ id: 'liq', type: 'hline', price: 41500.0, color: '#E11D48',
   data: { label: 'LIQ', showPrice: true, lineStyle: 'solid' } });  // pill: "LIQ · 41,500.0"
 ```
 
+- **Host locks & mark price (v1.8.0):** `data.locked: true` makes any drawing non-interactive (no hover, drag, click-selection, or delete-key target) — use it for host-controlled levels such as position entries that users must not move, while leaving order lines draggable. `data.markPrice` (position only) overrides the latest-close reference used for the live PnL pill — refresh it through `updateDrawing()` whenever the mark moves; a stale mark shows a stale PnL.
 - Without `data`, `hline` renders exactly as before (dashed line, no pill) — fully backward compatible.
 - `data.label` overrides the generated text on position/order/position_closed too.
 - Placement: right-aligned by default at a 10px margin; `options.drawing.pillAlign: 'left'` flips the chart-wide default, `data.pillAlign` overrides per drawing (v1.8.0). Left- and right-aligned pills stack in independent lanes.
@@ -1009,17 +1014,32 @@ chart.onDrawingChange?: (event: DrawingChangeEvent) => boolean | void
 ```
 Lifecycle callback for **interactive** drawing edits (drag by mouse or touch, and Delete/Backspace removal). Programmatic mutations (`addDrawing`, `updateDrawing`, `replaceDrawing`, `removeDrawing`, `loadState`) never fire it.
 
+**Lifecycle invariant:** every `start` is followed by exactly **one** terminal phase — `end` or `cancel`. `delete` is standalone (never preceded by `start`). `destroy()` is silent: it reverts any in-progress drag without emitting.
+
 ```typescript
 type DrawingChangePhase = 'start' | 'move' | 'end' | 'cancel' | 'delete';
 
 interface DrawingChangeEvent {
   phase: DrawingChangePhase;
-  drawing: Drawing;      // current state at emit time ('cancel': the restored state; 'delete': the target)
-  before: Drawing;       // snapshot taken when the interaction began
-  after: Drawing | null; // post-state for coordinate changes; null for 'delete'
+  drawing: Drawing;      // snapshot of the state for this phase (see table)
+  before: Drawing;       // clone of the drag-start snapshot ('delete': the target)
+  after: Drawing | null; // alias of `drawing` for coordinate phases; null for 'delete'
   handle: string | null; // 'p1' | 'p2' | 'body'; null for 'delete'
+  source: 'user' | 'api';// 'user' today; 'api' reserved for future host emissions
 }
 ```
+
+**Payload safety:** all payload objects are **clones** — plain, JSON-serializable snapshots. Mutating them never affects the chart or the drag's revert snapshot. Serialize them into prompts/tool results freely.
+
+| Phase | `drawing` holds | Notes |
+|-------|-----------------|-------|
+| `start` | the drawing at drag start | equals `before` |
+| `move` | the post-move state | discarded if handler returns `false` |
+| `end` | the final state | revert if handler returns `false` (then `cancel`) |
+| `cancel` | the **restored** (pre-drag) state | fired for Escape, blur, touchcancel, second finger, delete-mid-drag, plain click, start veto, end veto |
+| `delete` | the drawing about to be removed | veto keeps it selected; nothing further fires |
+
+**Every gesture end yields exactly one terminal phase** — including: mouseup outside the canvas, Escape, Delete/Backspace mid-drag (acts as cancel), a second touch finger (cancel), `touchcancel` (cancel), window blur (cancel), and a vetoed `end` (cancel). Only `destroy()` is silent.
 
 **Phases and vetoes** — return `false` to reject:
 
@@ -1042,6 +1062,8 @@ chart.onDrawingChange = (e) => {
   if (e.phase === 'delete' && isLiveOrder(e.drawing)) return false; // chart line can't die behind the order
 };
 ```
+
+**Hit-test tolerance (v1.8.0):** the interaction layer passes a `tolerance` argument to `hitTest()` — 6px for mouse, 18px for touch. Built-in renderers honor it with a per-type minimum (`Math.max(tolerance, typeMinimum)`); custom renderers may do the same or ignore it (their own hit zones).
 
 **Drag axis locks** are declared by each drawing type (v1.8.0): `hline` and `order` drag price-only (their cursor already promised `ns-resize`; an hline never gains a time anchor), `vline` drags time-only, and anchored drawings (position/trendline/box/…) remain free on both axes. No option — the type owns its semantics.
 

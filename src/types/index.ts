@@ -433,14 +433,26 @@ export type DrawingChangePhase = 'start' | 'move' | 'end' | 'cancel' | 'delete';
 
 export interface DrawingChangeEvent {
   phase: DrawingChangePhase;
-  /** Current drawing state at emit time ('cancel': the restored state; 'delete': the target). */
+  /**
+   * Plain, JSON-serializable snapshot of the drawing state for this phase:
+   *   start / move / end — the current (post-state) drawing
+   *   cancel             — the RESTORED (pre-drag) drawing
+   *   delete             — the drawing about to be removed
+   * Payloads are clones — mutating them never affects the chart or the
+   * drag's revert snapshot.
+   */
   drawing: Drawing;
-  /** Snapshot of the drawing when the interaction began ('delete': the target). */
+  /** Clone of the drawing snapshot taken when the interaction began ('delete': the target). */
   before: Drawing;
-  /** Post-state for coordinate changes; null for 'delete'. */
+  /** Alias of `drawing` for coordinate phases; null for 'delete'. */
   after: Drawing | null;
   /** Which handle the drag operates on; null for 'delete'. */
   handle: string | null;
+  /**
+   * Origin of the change. 'user' for all interaction-driven events today;
+   * 'api' is reserved for future explicit host/agent-initiated emissions.
+   */
+  source: 'user' | 'api';
 }
 
 export type DrawingChangeCallback = (event: DrawingChangeEvent) => boolean | void;

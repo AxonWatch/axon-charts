@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [1.8.0] - UNRELEASED
 
 ### Added — drawing drag lifecycle events (`onDrawingChange`)
+- **Lifecycle invariant:** every `start` is followed by exactly one terminal phase (`end` or `cancel`); `delete` is standalone (never preceded by `start`); `destroy()` is silent. The invariant holds across every gesture end: mouseup inside/outside the canvas, Escape, Delete/Backspace mid-drag (acts as cancel), a second touch finger, `touchcancel`, window blur, and vetoed `start`/`end` (both close with `cancel`).
+- **Payloads are safe snapshots:** event payloads are plain, JSON-serializable **clones** (`{phase, drawing, before, after, handle, source:'user'}`) — mutating them cannot corrupt the chart or the drag revert snapshot. `source` is `'user'` today; `'api'` is reserved.
 - **Interactive drawing edits are observable**: dragging a drawing (mouse or touch) and deleting it via Delete/Backspace now emit `onDrawingChange` with a `{ phase, drawing, before, after, handle }` payload in the established callback family (same shape as `onCrosshairMove`/`onDataUpdate`). Programmatic mutations (`updateDrawing`, `replaceDrawing`, `removeDrawing`, `loadState`, `addDrawing`) stay silent.
 - **Phases:** `start` (drag began), `move` (each coordinate update), `end` (finished with changes), `cancel` (concluded without a committed change: Escape, pointer-cancel, a click with no movement, or a vetoed `end`), `delete` (interactive removal).
 - **Vetoes** — return `false`: `start` refuses the drag entirely; `move` discards that single move; `end` reverts to the drag-start snapshot (then `cancel` fires) for invalid drops; `delete` keeps the drawing — a host-managed order line can no longer be silently removed while its order stays live.
@@ -14,7 +16,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed — drawing drag axis locks and touch support
 - **`hline` and `order` drag price-only.** Previously the body/handle drag wrote BOTH `time` and `price` even though the cursor promised `ns-resize` — orders visibly slid sideways with the pointer, and hlines (which have no time anchor) had one invented by the drag. Renderer types now declare their drag axes via an optional `getDragAxes()` hook: `hline`/`order` → price-only, `vline` → time-only, anchored drawings (position/trendline/box/…) unchanged.
-- **Touch drag wired.** A single-finger touch starting on a drawing handle/body (18px finger tolerance, vs 6px mouse) drags the drawing, following the same lifecycle events; any other touch pans the chart. Hit-test tolerance is now passed through the renderer interface.
+- **Touch drag wired.** A single-finger touch starting on a drawing handle/body (18px finger tolerance, vs 6px mouse) drags the drawing, following the same lifecycle events; any other touch pans the chart. `touchcancel` and window blur close an active drag with `cancel`; a second finger escalates to pinch and cancels the drawing drag (invariant preserved).
+- **Hit-test tolerance honored:** renderers receive the interaction tolerance (6px mouse / 18px touch) and apply it with per-type minimums (`Math.max`), documented for plugin authors.
+
+### Added — host-controlled interactivity and mark price
+- **`data.locked: true`** renders a drawing non-interactive: no hover, no drag, no click selection, no delete-key target, zero events. Hosts lock host-controlled levels (e.g. a position entry that must never be moved) while leaving order lines draggable. Not a type default — existing integrations are unchanged.
+- **`data.markPrice`** (position) overrides the latest-close reference for the live PnL pill. The host refreshes it via `updateDrawing()` on mark ticks; a stale mark shows a stale PnL (documented).
+
+### Fixed — Delete mid-drag, silent teardown, live-option repaint
+- Delete/Backspace during an active drag now acts as cancel (revert, one terminal phase) instead of deleting the dragged drawing.
+- `destroy()` mid-drag reverts and resets without invoking `onDrawingChange` (no callbacks during or after teardown).
+- `setOptions({ drawing: { pillAlign } })` now repaints immediately (previously the option was applied but the chart stayed unchanged until an unrelated redraw).
 
 ### Added — level-pill alignment
 - `drawing.pillAlign: 'left' | 'right'` (default `'right'` — existing charts unchanged) sets the chart-wide placement of trading-drawing level pills; `drawing.data.pillAlign` overrides per drawing. Left- and right-aligned pills stack in independent lanes, so a left pill and a right pill at the same price no longer push each other down.
@@ -23,7 +35,7 @@ All notable changes to this project will be documented in this file.
 - The `globalThis.__PILL_DEBUG__` console-log hook (shipped in 1.7.2) and the `__pillBegin`/`__pillEnd` harness markers are gone from the pill code; the bundle no longer carries test scaffolding.
 
 ### Technical
-- Bundle: 48812 → **49326 bytes gzipped (+514 vs 1.7.2)**. Build + typecheck green; fake-DOM verification matrix: full phase sequence with stable `before`; start/move/end/delete vetoes; click-without-move → `start,cancel` (no `end`); Escape revert; programmatic-silence; axis locks for order/hline/position; touch drag consumes vs pans; pill left/right/override/default placement and independent lanes; debug-free bundle; plus all 1.7.2 regressions (pills, resize suite, event contract, sub-pane budget).
+- Bundle: 48812 → **49606 bytes gzipped (+794 vs 1.7.2)**. Build + typecheck green; fake-DOM verification matrix: full phase sequence with stable `before`; start/move/end/delete vetoes; click-without-move → `start,cancel` (no `end`); Escape revert; programmatic-silence; axis locks for order/hline/position; touch drag consumes vs pans; pill left/right/override/default placement and independent lanes; debug-free bundle; plus all 1.7.2 regressions (pills, resize suite, event contract, sub-pane budget).
 
 ## [1.7.2] - 2026-10-07
 

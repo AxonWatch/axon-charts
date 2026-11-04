@@ -1500,6 +1500,13 @@ export class Chart {
       }
     }
 
+    // === DRAWING TOOLS (visual options) ===
+    // pillAlign changes rendered pill placement — repaint immediately.
+    // (drawing.magnet changes future interaction only: no repaint needed.)
+    if (normalizedPartial.drawing?.pillAlign !== undefined) {
+      needsRender = true;
+    }
+
     // === ATTRIBUTION LOGO ===
     if (normalizedPartial.attribution) {
       this.attribution.update();

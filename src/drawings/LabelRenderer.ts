@@ -45,7 +45,8 @@ export class LabelRenderer implements DrawingRenderer {
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price ?? 0 });
     if (!anchor) return false;
     // 16px box around the anchor (label is 16px tall)
-    return Math.abs(x - anchor.x) <= 12 && Math.abs(y - anchor.y) <= 10;
+    const t = Math.max(tolerance, 12);
+    return Math.abs(x - anchor.x) <= t && Math.abs(y - anchor.y) <= Math.max(tolerance, 10);
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {
