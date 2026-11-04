@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.0] - UNRELEASED
+
+### Added — drawing drag lifecycle events (`onDrawingChange`)
+- **Interactive drawing edits are observable**: dragging a drawing (mouse or touch) and deleting it via Delete/Backspace now emit `onDrawingChange` with a `{ phase, drawing, before, after, handle }` payload in the established callback family (same shape as `onCrosshairMove`/`onDataUpdate`). Programmatic mutations (`updateDrawing`, `replaceDrawing`, `removeDrawing`, `loadState`, `addDrawing`) stay silent.
+- **Phases:** `start` (drag began), `move` (each coordinate update), `end` (finished with changes), `cancel` (concluded without a committed change: Escape, pointer-cancel, a click with no movement, or a vetoed `end`), `delete` (interactive removal).
+- **Vetoes** — return `false`: `start` refuses the drag entirely; `move` discards that single move; `end` reverts to the drag-start snapshot (then `cancel` fires) for invalid drops; `delete` keeps the drawing — a host-managed order line can no longer be silently removed while its order stays live.
+- **Click-without-movement** emits `start` → `cancel` and never `end`, so commit-style handlers cannot fire a spurious "modified" on a plain click.
+- **Escape mid-drag now reverts** the drawing to its pre-drag state (it previously left it wherever the drag reached) and reports `cancel`.
+- New public `chart.replaceDrawing(id, drawing)` — whole-object replacement (no merge) keeping z-order; the revert primitive, also usable by hosts to restore saved snapshots verbatim.
+
+### Fixed — drawing drag axis locks and touch support
+- **`hline` and `order` drag price-only.** Previously the body/handle drag wrote BOTH `time` and `price` even though the cursor promised `ns-resize` — orders visibly slid sideways with the pointer, and hlines (which have no time anchor) had one invented by the drag. Renderer types now declare their drag axes via an optional `getDragAxes()` hook: `hline`/`order` → price-only, `vline` → time-only, anchored drawings (position/trendline/box/…) unchanged.
+- **Touch drag wired.** A single-finger touch starting on a drawing handle/body (18px finger tolerance, vs 6px mouse) drags the drawing, following the same lifecycle events; any other touch pans the chart. Hit-test tolerance is now passed through the renderer interface.
+
+### Added — level-pill alignment
+- `drawing.pillAlign: 'left' | 'right'` (default `'right'` — existing charts unchanged) sets the chart-wide placement of trading-drawing level pills; `drawing.data.pillAlign` overrides per drawing. Left- and right-aligned pills stack in independent lanes, so a left pill and a right pill at the same price no longer push each other down.
+
+### Fixed — debug leftovers removed from the production bundle
+- The `globalThis.__PILL_DEBUG__` console-log hook (shipped in 1.7.2) and the `__pillBegin`/`__pillEnd` harness markers are gone from the pill code; the bundle no longer carries test scaffolding.
+
+### Technical
+- Bundle: 48812 → **49326 bytes gzipped (+514 vs 1.7.2)**. Build + typecheck green; fake-DOM verification matrix: full phase sequence with stable `before`; start/move/end/delete vetoes; click-without-move → `start,cancel` (no `end`); Escape revert; programmatic-silence; axis locks for order/hline/position; touch drag consumes vs pans; pill left/right/override/default placement and independent lanes; debug-free bundle; plus all 1.7.2 regressions (pills, resize suite, event contract, sub-pane budget).
+
 ## [1.7.2] - 2026-10-07
 
 ### Fixed — hidden-container resize corruption (viewport jumping hours into the future)

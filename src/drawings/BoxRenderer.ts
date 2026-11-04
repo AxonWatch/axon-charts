@@ -99,7 +99,7 @@ export class BoxRenderer implements DrawingRenderer {
     }
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null || d.price2 == null) return false;
     const a1 = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!a1) return false;

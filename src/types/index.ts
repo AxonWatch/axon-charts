@@ -364,6 +364,10 @@ export interface ChartOptions {
     /** When true, drawing anchors snap to the nearest OHLC of the bar under the cursor.
      *  Default: false (free placement). */
     magnet?: boolean;
+    /** Horizontal placement of drawing level pills.
+     *  'right' (default — pinned inside the plot's right edge) or 'left'.
+     *  Per-drawing override via drawing.data.pillAlign. */
+    pillAlign?: 'left' | 'right';
   };
 
   // === Callbacks ===
@@ -384,6 +388,9 @@ export interface ChartOptions {
    *  id: the sub-pane id (e.g. 'rsi') or overlay id (e.g. 'sma-20').
    *  type: 'subpane' for indicators in a separate pane, 'overlay' for main-chart overlays. */
   onIndicatorClick?: (id: string, type: 'subpane' | 'overlay') => void;
+  /** Fires through the lifecycle of an interactive drawing edit (drag/delete).
+   *  Returning `false` vetoes 'start'/'move'/'end'/'delete' (see DrawingChangePhase). */
+  onDrawingChange?: DrawingChangeCallback;
 
   // === Init-Only ===
   /** Custom device pixel ratio (defaults to window.devicePixelRatio) — only read at init */
@@ -401,6 +408,42 @@ export interface PriceFormat {
 }
 
 export type ScrollLockChangeCallback = (locked: boolean) => void;
+
+/**
+ * Lifecycle phases emitted by the interactive drawing layer.
+ *
+ *  - 'start':  a drag began (mousedown/touchstart on a drawing).
+ *  - 'move':   the drag applied a coordinate update.
+ *  - 'end':    the drag finished WITH changes (mouseup/touchend after moves).
+ *  - 'cancel': the interaction concluded without a committed change — Escape,
+ *              pointer cancel, a click with no movement, or an `end` vetoed
+ *              by the handler. `drawing` carries the RESTORED state.
+ *  - 'delete': Delete/Backspace on the selected drawing, before removal.
+ *
+ * Handlers may return `false` to veto:
+ *  - 'start'  → the drag is refused entirely (nothing moves, no selection change)
+ *  - 'move'   → that single move is discarded (drawing stays at its last state)
+ *  - 'end'    → the drag is reverted to its start snapshot, then 'cancel' fires
+ *  - 'delete' → the drawing survives (removal skipped)
+ *
+ * Programmatic mutations (`addDrawing`, `updateDrawing`, `removeDrawing`,
+ * `replaceDrawing`, `loadState`) never emit these events.
+ */
+export type DrawingChangePhase = 'start' | 'move' | 'end' | 'cancel' | 'delete';
+
+export interface DrawingChangeEvent {
+  phase: DrawingChangePhase;
+  /** Current drawing state at emit time ('cancel': the restored state; 'delete': the target). */
+  drawing: Drawing;
+  /** Snapshot of the drawing when the interaction began ('delete': the target). */
+  before: Drawing;
+  /** Post-state for coordinate changes; null for 'delete'. */
+  after: Drawing | null;
+  /** Which handle the drag operates on; null for 'delete'. */
+  handle: string | null;
+}
+
+export type DrawingChangeCallback = (event: DrawingChangeEvent) => boolean | void;
 
 /**
  * Callback invoked when crosshair position changes
@@ -552,6 +595,13 @@ export interface DrawingData {
 
   // === Level pill (custom price-line label; hline / position / order) ===
   /**
+   * Horizontal placement override for this drawing's level pills:
+   * 'left' | 'right' (default from chart.options.drawing.pillAlign, itself 'right').
+   */
+  pillAlign?: 'left' | 'right';
+
+  // === Level pill (custom price-line label; hline / position / order) ===
+  /**
    * Verbatim pill text for level labels (see drawings/LevelLabel.ts).
    * On 'hline': absent → no pill, plain line (historical rendering).
    * On 'position': overrides the generated "SIDE qty @ entry" text
@@ -671,6 +721,7 @@ export interface IChart {
   onVisibleRangeChange?: VisibleRangeChangeCallback;
   onDataUpdate?: ((bars: Bar[]) => void) | null;
   onCandleClose?: CandleCloseCallback;
+  onDrawingChange?: DrawingChangeCallback;
   timeScale(): import('../api/time-scale.js').TimeScaleAPI;
   setOptions(partial: Partial<ChartOptions>): void;
   getActiveSubPanes(): import('../subpanes/SubPane.js').SubPane[];
@@ -688,6 +739,13 @@ export interface IChart {
   getDrawings(): Drawing[];
   /** Update an existing drawing in place (used by the drag interaction layer). */
   updateDrawing(id: string, updates: Partial<Drawing>): void;
+  /**
+   * Replace a drawing wholesale (no field merge), keeping its position in
+   * the drawing order. The revert/cancel primitive for interactive drags;
+   * also usable by hosts to restore saved snapshots verbatim. Silent —
+   * never emits onDrawingChange.
+   */
+  replaceDrawing(id: string, drawing: Drawing): void;
   /** Get the currently selected drawing id, or null. */
   getSelectedDrawingId(): string | null;
   /** Select a drawing (draws a selection outline) or null to clear. */

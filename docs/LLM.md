@@ -320,6 +320,11 @@ chart.addDrawing({
   data: { label: 'LIQ', showPrice: true, lineStyle: 'solid' }   // pill: "LIQ · 41,500.0"
 });
 
+// Pill alignment (v1.8.0): chart-wide left default, or per-drawing override.
+chart.setOptions({ drawing: { pillAlign: 'left' } });
+chart.addDrawing({ id: 'liq2', type: 'hline', price: 41500.0, color: '#E11D48',
+  data: { label: 'LIQ', showPrice: true, pillAlign: 'right' } });
+
 // Custom pill text on trading drawings too (live PnL still appended on position):
 chart.addDrawing({
   id: 'pos1', type: 'position', time: 1704067200000, price: 42150.5, color: '#3b82f6',
@@ -488,6 +493,7 @@ CONTROL:
 
   chart.setOptions({ ... })   → any ChartOptions field
   chart.addDrawing({ ... })   → persistent annotations (arrow, label, hline, vline, position, position_closed, order, trendline, box, fib_retracement, measure, text, highlighter, custom)
+                                 interactive edits emit onDrawingChange {phase, drawing, before, after, handle}; hline/order drag price-only, vline time-only
                                  — trading drawings render as right-aligned level pills (position entry/SL/TP + live PnL; order; closed position); hline becomes a labeled price line via data.label/lineStyle/showPrice
   chart.registerDrawingType(type, renderer) → add custom drawing type
 
@@ -573,6 +579,8 @@ REACT:
   chart.onBarClick = fn          → fires on bar click
   chart.onVisibleRangeChange = fn → fires on pan/zoom, resize, and ALL viewport commands
       (setVisibleRange/scrollToTime/fitContent/zoomIn/zoomOut/setBarSpacing — v1.7.1)
+  chart.onDrawingChange = fn     → interactive drawing edits: start/move/end/cancel/delete
+                                   (return false to veto; programmatic changes are silent)
   chart.onDataUpdate = fn        → fires on data mutation
   chart.onCandleClose = fn       → fires once per candle close
 

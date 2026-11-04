@@ -166,7 +166,7 @@ export class TextRenderer implements DrawingRenderer {
     return lines.length > 0 ? lines : [''];
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null) return false;
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!anchor) return false;

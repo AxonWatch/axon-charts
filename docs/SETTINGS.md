@@ -331,6 +331,14 @@ Complete configuration reference for all chart options. All options are optional
 
 ---
 
+## Drawing tools (1 option)
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `pillAlign` | `'left' \| 'right'` | `'right'` | Horizontal placement of level pills for trading drawings (position/order/hline/position_closed). Per-drawing override: `drawing.data.pillAlign`. |
+
+---
+
 ## Menu (2 options)
 
 | Option | Type | Default | Description |

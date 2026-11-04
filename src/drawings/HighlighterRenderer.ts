@@ -98,7 +98,7 @@ export class HighlighterRenderer implements DrawingRenderer {
     }
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     const a1 = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: 0 });
     if (!a1) return false;
     const a2 = resolveAnchor(chart, { barIndex: d.barIndex2, time: d.time2, price: 0 });

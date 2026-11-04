@@ -88,6 +88,14 @@ export function validateOptions(options: Partial<ChartOptions>): void {
     validateAttribution(options.attribution);
   }
 
+  // === DRAWING TOOLS ===
+  if (options.drawing) {
+    if (options.drawing.pillAlign !== undefined &&
+        options.drawing.pillAlign !== 'left' && options.drawing.pillAlign !== 'right') {
+      throw new ValidationError('drawing.pillAlign', 'pillAlign must be "left" or "right"', options.drawing.pillAlign);
+    }
+  }
+
   // === INIT-ONLY ===
   if (options.devicePixelRatio !== undefined) {
     validateDevicePixelRatio(options.devicePixelRatio);

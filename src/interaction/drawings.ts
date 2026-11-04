@@ -1,4 +1,4 @@
-import type { IChart, Drawing } from '../types/index.js';
+import type { IChart, Drawing, DrawingChangeEvent, DrawingChangePhase } from '../types/index.js';
 import type { DrawingRenderer, DrawingHandle } from '../drawings/DrawingRenderer.js';
 import { getDrawingRenderer } from '../drawings/registry.js';
 import { screenToAnchor, resolveAnchor, magnetToOHLC } from '../drawings/anchor.js';
@@ -6,26 +6,36 @@ import { screenToAnchor, resolveAnchor, magnetToOHLC } from '../drawings/anchor.
 /**
  * Hit-test tolerance in pixels. Cursor within this distance of a
  * handle or line counts as "on it". 6px matches the separator
- * hit-zone used elsewhere in the chart.
+ * hit-zone used elsewhere in the chart. Touch uses a larger finger
+ * tolerance (a fingertip has no cursor precision).
  */
 const HIT_TOLERANCE = 6;
+const TOUCH_HIT_TOLERANCE = 18;
 
 /**
  * The drawing interaction dispatcher. Owned by EventManager, called
- * on mousedown/mousemove/mouseup before the chart's pan/zoom logic.
- * Returns true if the event was consumed (drawing took priority),
- * false to let the chart handle it normally.
+ * on mousedown/mousemove/mouseup (and their touch counterparts) before
+ * the chart's pan/zoom logic. Returns true if the event was consumed
+ * (drawing took priority), false to let the chart handle it normally.
  *
  * Responsibilities:
  *   - On mousemove: find the topmost drawing + handle under the
  *     cursor. Set the canvas cursor accordingly.
  *   - On mousedown on a handle: enter drag mode for that
- *     (drawing, handle). Select the drawing.
- *   - On mousedown on empty space: clear selection.
+ *     (drawing, handle). Select the drawing. Emit onDrawingChange 'start'.
  *   - On mousemove during drag: convert pixel position to chart
- *     coordinates via screenToAnchor, update the drawing in place
- *     via chart.updateDrawing, trigger a render.
- *   - On mouseup: end drag.
+ *     coordinates via screenToAnchor, emit 'move', apply the update
+ *     (subject to the renderer's getDragAxes declaration), render.
+ *   - On mouseup: emit 'end' if the drag changed anything; a click with
+ *     no movement reverts (no-op) and emits 'cancel' — hosts listening
+ *     for commits never see a spurious "modified" from a plain click.
+ *   - On Escape / pointer-cancel: restore the drag-start snapshot and
+ *     emit 'cancel'.
+ *
+ * Drawing drags participate in the onDrawingChange lifecycle contract:
+ * handlers may return false on 'start' (refuse), 'move' (discard that
+ * move), 'end' (revert to the start snapshot + 'cancel') and 'delete'
+ * (skip removal). Programmatic chart mutations never emit.
  *
  * Drawings without hitTest/getHandles are display-only — the
  * dispatcher treats them as pass-through (cursor goes through to
@@ -41,8 +51,10 @@ export class DrawingInteraction {
   private dragHandleId: string | null = null;
   /** Anchor position at drag start (for body-drag delta computation). */
   private dragStartAnchor: { time: number; price: number; barIndex: number } | null = null;
-  /** Original drawing snapshot at drag start (for two-point body drag). */
+  /** Original drawing snapshot at drag start (for two-point body drag + revert). */
   private dragStartDrawing: Drawing | null = null;
+  /** True once any move actually mutated the drawing during this drag. */
+  private dragMutated: boolean = false;
   /** Drawing id + handle id under the cursor (for cursor styling), or null. */
   private hoverDrawingId: string | null = null;
   private hoverHandleId: string | null = null;
@@ -57,37 +69,46 @@ export class DrawingInteraction {
     this.chart = chart;
   }
 
+  // ── Event emission ────────────────────────────────────────────
+
+  private emit(phase: DrawingChangePhase, drawing: Drawing, before: Drawing, handle: string | null): boolean {
+    const cb = this.chart.onDrawingChange;
+    if (!cb) return true;
+    const event: DrawingChangeEvent = {
+      phase,
+      drawing,
+      before,
+      after: phase === 'delete' ? null : drawing,
+      handle
+    };
+    return cb(event) !== false;
+  }
+
   /**
    * Called by EventManager on mousedown. Returns true if the event
    * was consumed (drawing took priority — chart pan should NOT fire).
+   *
+   * @param touchTolerance — wider hit zone for finger input.
    */
-  onMouseDown(x: number, y: number): boolean {
+  onMouseDown(x: number, y: number, touchTolerance = false): boolean {
     // Only consider drawings when the cursor is in the chart area
     // (not over the price axis or time axis).
     if (!this.isInChartArea(x, y)) {
       return false;
     }
 
+    const tolerance = touchTolerance ? TOUCH_HIT_TOLERANCE : HIT_TOLERANCE;
+
     // Check handles first (topmost drawing last in array = first checked)
-    const hit = this.hitTestHandles(x, y);
+    const hit = this.hitTestHandles(x, y, tolerance);
     if (hit) {
-      this.dragDrawingId = hit.drawingId;
-      this.dragHandleId = hit.handleId;
-      this.dragStartAnchor = screenToAnchor(this.chart, x, y);
-      this.dragStartDrawing = this.chart.getDrawings().find(d => d.id === hit.drawingId) ?? null;
-      this.chart.selectDrawing(hit.drawingId);
-      return true;
+      return this.beginDrag(hit.drawingId, hit.handleId, x, y);
     }
 
     // Then check drawing bodies (for body-drag without a specific handle)
-    const bodyHit = this.hitTestBodies(x, y);
+    const bodyHit = this.hitTestBodies(x, y, tolerance);
     if (bodyHit) {
-      this.dragDrawingId = bodyHit;
-      this.dragHandleId = 'body';
-      this.dragStartAnchor = screenToAnchor(this.chart, x, y);
-      this.dragStartDrawing = this.chart.getDrawings().find(d => d.id === bodyHit) ?? null;
-      this.chart.selectDrawing(bodyHit);
-      return true;
+      return this.beginDrag(bodyHit, 'body', x, y);
     }
 
     // Click on empty space — clear selection
@@ -95,6 +116,25 @@ export class DrawingInteraction {
       this.chart.selectDrawing(null);
     }
     return false;
+  }
+
+  /** Enter drag mode for (drawing, handle). Honors a 'start' veto. */
+  private beginDrag(drawingId: string, handleId: string, x: number, y: number): boolean {
+    const drawing = this.chart.getDrawings().find(d => d.id === drawingId);
+    if (!drawing) return false;
+
+    // 'start' veto: refuse the drag entirely — nothing moves, no selection change.
+    if (!this.emit('start', drawing, drawing, handleId)) {
+      return true; // consume the gesture so the chart doesn't pan under a refused drag
+    }
+
+    this.dragDrawingId = drawingId;
+    this.dragHandleId = handleId;
+    this.dragStartAnchor = screenToAnchor(this.chart, x, y);
+    this.dragStartDrawing = { ...drawing, data: drawing.data ? { ...drawing.data } : undefined };
+    this.dragMutated = false;
+    this.chart.selectDrawing(drawingId);
+    return true;
   }
 
   /**
@@ -120,7 +160,7 @@ export class DrawingInteraction {
       return false;
     }
 
-    const handleHit = this.hitTestHandles(x, y);
+    const handleHit = this.hitTestHandles(x, y, HIT_TOLERANCE);
     if (handleHit) {
       this.hoverDrawingId = handleHit.drawingId;
       this.hoverHandleId = handleHit.handleId;
@@ -132,7 +172,7 @@ export class DrawingInteraction {
       return true;  // consume so EventManager doesn't overwrite the cursor
     }
 
-    const bodyHit = this.hitTestBodies(x, y);
+    const bodyHit = this.hitTestBodies(x, y, HIT_TOLERANCE);
     if (bodyHit) {
       this.hoverDrawingId = bodyHit;
       this.hoverHandleId = 'body';
@@ -163,35 +203,65 @@ export class DrawingInteraction {
   }
 
   /**
-   * Called by EventManager on mouseup. Always called, regardless of
-   * whether mousedown consumed the event.
+   * Called by EventManager on mouseup / touchend. Finishes the drag:
+   *   - moved at least once → 'end' (a false return reverts and cancels)
+   *   - never moved (plain click) → revert no-op + 'cancel', NO 'end'
    */
   onMouseUp(): void {
-    this.dragDrawingId = null;
-    this.dragHandleId = null;
-    this.dragStartAnchor = null;
-    this.dragStartDrawing = null;
+    if (this.dragDrawingId != null && this.dragStartDrawing != null) {
+      const current = this.chart.getDrawings().find(d => d.id === this.dragDrawingId);
+      const before = this.dragStartDrawing;
+      if (current) {
+        if (this.dragMutated) {
+          if (!this.emit('end', current, before, this.dragHandleId)) {
+            // 'end' veto → revert to the start snapshot, then signal cancel.
+            this.chart.replaceDrawing(current.id, before);
+            this.emit('cancel', before, before, this.dragHandleId);
+          }
+        } else {
+          // Click without movement: no commit event; report a cancel no-op.
+          this.chart.replaceDrawing(current.id, before);
+          this.emit('cancel', before, before, this.dragHandleId);
+        }
+      }
+    }
+    this.resetDragState();
   }
 
   /**
-   * Cancel any in-progress drag (called on Escape or chart destroy).
+   * Cancel any in-progress drag (Escape, lost pointer, chart destroy).
+   * Restores the drawing to its drag-start snapshot and emits 'cancel'.
    */
   cancel(): void {
+    if (this.dragDrawingId != null && this.dragStartDrawing != null) {
+      const before = this.dragStartDrawing;
+      this.chart.replaceDrawing(before.id, before);
+      if (this.dragMutated) {
+        this.emit('cancel', before, before, this.dragHandleId);
+      }
+    }
+    this.resetDragState();
+    this.hoverDrawingId = null;
+    this.hoverHandleId = null;
+    this.hoverActive = false;
+  }
+
+  /** Silent state reset (no revert, no events), used by end-of-drag paths. */
+  private resetDragState(): void {
     this.dragDrawingId = null;
     this.dragHandleId = null;
     this.dragStartAnchor = null;
     this.dragStartDrawing = null;
-    this.hoverDrawingId = null;
-    this.hoverHandleId = null;
-    this.hoverActive = false;
+    this.dragMutated = false;
   }
 
   // ── Drag application ──────────────────────────────────────────
 
   /**
    * Convert the current cursor position to chart coordinates and
-   * update the dragged drawing's anchor(s) in place. Applies magnet
-   * snapping if drawing.magnet is enabled.
+   * build the drawing's next state. Emits 'move'; a false return
+   * discards the move. Updates are filtered through the renderer's
+   * getDragAxes declaration (price-level drawings never move in time).
    */
   private applyDrag(x: number, y: number): void {
     const drawing = this.chart.getDrawings().find(d => d.id === this.dragDrawingId);
@@ -211,16 +281,18 @@ export class DrawingInteraction {
     }
     if (!anchor) return;  // outside data range — skip update, drawing stays put
 
+    const axes = renderer.getDragAxes?.(this.chart, drawing) ?? { time: true, price: true };
+
     const updates: Partial<Drawing> = {};
 
     if (this.dragHandleId === 'p1') {
       // Primary anchor: update time + price (preferred over barIndex)
-      updates.time = anchor.time;
-      updates.price = anchor.price;
+      if (axes.time) updates.time = anchor.time;
+      if (axes.price) updates.price = anchor.price;
     } else if (this.dragHandleId === 'p2') {
       // Secondary anchor
-      updates.time2 = anchor.time;
-      updates.price2 = anchor.price;
+      if (axes.time) updates.time2 = anchor.time;
+      if (axes.price) updates.price2 = anchor.price;
     } else if (this.dragHandleId === 'body') {
       // Body drag: move the whole drawing by the same delta.
       // Uses the drag-start anchor + original drawing snapshot to
@@ -233,23 +305,37 @@ export class DrawingInteraction {
 
         if (orig.time2 != null && orig.price2 != null) {
           // Two-point drawing: move both anchors by the delta
-          updates.time = (orig.time ?? anchor.time) + dTime;
-          updates.price = (orig.price ?? anchor.price) + dPrice;
-          updates.time2 = orig.time2 + dTime;
-          updates.price2 = orig.price2 + dPrice;
+          if (axes.time) {
+            updates.time = (orig.time ?? anchor.time) + dTime;
+            updates.time2 = orig.time2 + dTime;
+          }
+          if (axes.price) {
+            updates.price = (orig.price ?? anchor.price) + dPrice;
+            updates.price2 = orig.price2 + dPrice;
+          }
         } else {
           // Single-point drawing: move p1 to the cursor
-          updates.time = anchor.time;
-          updates.price = anchor.price;
+          if (axes.time) updates.time = anchor.time;
+          if (axes.price) updates.price = anchor.price;
         }
       } else {
         // No start state (shouldn't happen) — fall back to p1 move
-        updates.time = anchor.time;
-        updates.price = anchor.price;
+        if (axes.time) updates.time = anchor.time;
+        if (axes.price) updates.price = anchor.price;
       }
     }
 
     if (Object.keys(updates).length > 0) {
+      const after: Drawing = { ...drawing, ...updates };
+
+      // 'move' veto: discard just this move; the drawing keeps its last state.
+      if (!this.emit('move', after, this.dragStartDrawing ?? drawing, this.dragHandleId)) {
+        return;
+      }
+
+      // Any coordinate move counts as a mutation, even one that lands on
+      // the same pixels — hosts decide what "changed" means from the payload.
+      this.dragMutated = true;
       this.chart.updateDrawing(drawing.id, updates);
     }
   }
@@ -271,7 +357,7 @@ export class DrawingInteraction {
    * + handle id, or null. Also caches the handles of the hit drawing
    * so the caller can look up the cursor style.
    */
-  private hitTestHandles(x: number, y: number): { drawingId: string; handleId: string } | null {
+  private hitTestHandles(x: number, y: number, tolerance: number): { drawingId: string; handleId: string } | null {
     const drawings = this.chart.getDrawings();
     // Topmost first (last drawn = on top)
     for (let i = drawings.length - 1; i >= 0; i--) {
@@ -280,11 +366,11 @@ export class DrawingInteraction {
       if (!renderer?.getHandles) continue;
 
       const handles = renderer.getHandles(this.chart, d);
-      // Handle hit: within HIT_TOLERANCE pixels of the handle position
+      // Handle hit: within tolerance pixels of the handle position
       for (const handle of handles) {
         const dx = x - handle.x;
         const dy = y - handle.y;
-        if (Math.abs(dx) <= HIT_TOLERANCE && Math.abs(dy) <= HIT_TOLERANCE) {
+        if (Math.abs(dx) <= tolerance && Math.abs(dy) <= tolerance) {
           this.cachedHandles = handles;
           return { drawingId: d.id, handleId: handle.id };
         }
@@ -298,13 +384,13 @@ export class DrawingInteraction {
    * Find the topmost drawing body under the cursor (no handle).
    * Returns the drawing id, or null.
    */
-  private hitTestBodies(x: number, y: number): string | null {
+  private hitTestBodies(x: number, y: number, tolerance: number): string | null {
     const drawings = this.chart.getDrawings();
     for (let i = drawings.length - 1; i >= 0; i--) {
       const d = drawings[i];
       const renderer = getDrawingRenderer(d.type);
       if (!renderer?.hitTest) continue;
-      if (renderer.hitTest(x, y, this.chart, d)) {
+      if (renderer.hitTest(x, y, this.chart, d, tolerance)) {
         return d.id;
       }
     }
@@ -319,7 +405,9 @@ export class DrawingInteraction {
    * Returns null when nothing is hovered.
    */
   getHoveredHandle(): { drawingId: string; handleId: string } | null {
-    if (this.hoverDrawingId == null || this.hoverHandleId == null) return null;
+    if (this.hoverDrawingId == null || this.hoverHandleId == null) {
+      return null;
+    }
     return { drawingId: this.hoverDrawingId, handleId: this.hoverHandleId };
   }
 

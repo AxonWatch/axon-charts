@@ -131,13 +131,13 @@ export class TrendlineRenderer implements DrawingRenderer {
     }
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null || d.price2 == null) return false;
     const a1 = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!a1) return false;
     const a2 = resolveAnchor(chart, { barIndex: d.barIndex2, time: d.time2, price: d.price2 });
     if (!a2) return false;
-    return pointToSegmentDistance(x, y, a1.x, a1.y, a2.x, a2.y) <= 6;
+    return pointToSegmentDistance(x, y, a1.x, a1.y, a2.x, a2.y) <= tolerance;
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

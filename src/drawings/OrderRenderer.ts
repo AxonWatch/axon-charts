@@ -118,10 +118,16 @@ export class OrderRenderer implements DrawingRenderer {
     ];
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null) return false;
     const lineY = priceToY(d.price, chart.state);
-    return Math.abs(y - lineY) <= 6 && x >= 0 && x <= chart.state.w - chart.state.axisWidth;
+    return Math.abs(y - lineY) <= tolerance && x >= 0 && x <= chart.state.w - chart.state.axisWidth;
+  }
+
+  /** Price level only — an order line is a horizontal price marker; its
+   *  cursor already promises vertical movement. */
+  getDragAxes(): { time: boolean; price: boolean } {
+    return { time: false, price: true };
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

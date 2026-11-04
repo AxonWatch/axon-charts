@@ -2,7 +2,7 @@ import { DataManager } from './data.js';
 import { Renderer } from './renderer.js';
 import { Crosshair } from '../ui/crosshair.js';
 import { EventManager } from '../interaction/events.js';
-import { ChartOptions, Bar, Drawing, ScrollLockChangeCallback, ChartCommand, ChartState, CrosshairMoveCallback, BarClickCallback, VisibleRangeChangeCallback, CandleCloseCallback, OverlaySnapshot } from '../types/index.js';
+import { ChartOptions, Bar, Drawing, ScrollLockChangeCallback, ChartCommand, ChartState, CrosshairMoveCallback, BarClickCallback, VisibleRangeChangeCallback, CandleCloseCallback, DrawingChangeCallback, OverlaySnapshot } from '../types/index.js';
 import { LIB_VERSION } from '../version.js';
 import { LAYOUT } from './layout.js';
 import { priceToY, indexToX, xToIndex, deriveVisibleStartIdx, clampOffsetX, calculateRightEdgeOffset } from '../utils/projection.js';
@@ -341,6 +341,7 @@ export class Chart {
   public onVisibleRangeChange?: VisibleRangeChangeCallback;
   public onDataUpdate?: ((bars: Bar[]) => void) | null = null;
   public onCandleClose?: CandleCloseCallback;
+  public onDrawingChange?: DrawingChangeCallback;
   private _drawings: Drawing[] = [];
   private _selectedDrawingId: string | null = null;
   /** Drawing-creation mode controller (click-to-create new drawings). */
@@ -374,6 +375,7 @@ export class Chart {
     this.onScrollLockChange = options.onScrollLockChange;
     this.onDataUpdate = options.onDataUpdate ?? null;
     this.onCandleClose = options.onCandleClose;
+    this.onDrawingChange = options.onDrawingChange;
 
     // 3. Initialize state
     this.state = {
@@ -1624,6 +1626,19 @@ export class Chart {
     const idx = this._drawings.findIndex(d => d.id === id);
     if (idx < 0) return;
     this._drawings[idx] = { ...this._drawings[idx], ...updates };
+    this.render();
+  }
+  /**
+   * Replace a drawing wholesale (no field merge) at the same position in
+   * the drawing order. This is the revert/cancel primitive for interactive
+   * drags (a merge cannot remove keys a drag invented); hosts can also use
+   * it to restore saved snapshots verbatim. Silent — never emits
+   * onDrawingChange (that contract belongs to the interaction layer).
+   */
+  replaceDrawing(id: string, drawing: Drawing): void {
+    const idx = this._drawings.findIndex(d => d.id === id);
+    if (idx < 0) return;
+    this._drawings[idx] = drawing;
     this.render();
   }
   getSelectedDrawingId(): string | null {

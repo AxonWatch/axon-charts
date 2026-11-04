@@ -40,11 +40,11 @@ export class ArrowRenderer implements DrawingRenderer {
     ctx.fill();
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price ?? 0 });
     if (!anchor) return false;
     // 10px box around the anchor (the arrow is ~10px tall)
-    return Math.abs(x - anchor.x) <= 6 && Math.abs(y - anchor.y) <= 10;
+    return Math.abs(x - anchor.x) <= tolerance && Math.abs(y - anchor.y) <= 10;
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

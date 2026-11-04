@@ -41,7 +41,7 @@ export class LabelRenderer implements DrawingRenderer {
     ctx.textBaseline = 'alphabetic';
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price ?? 0 });
     if (!anchor) return false;
     // 16px box around the anchor (label is 16px tall)

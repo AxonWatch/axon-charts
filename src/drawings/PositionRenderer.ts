@@ -158,12 +158,12 @@ export class PositionRenderer implements DrawingRenderer {
     return pills;
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null) return false;
     const anchor = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!anchor) return false;
     // Hit the entry marker (small circle) or the entry line
-    return Math.abs(x - anchor.x) <= 6 && Math.abs(y - anchor.y) <= 6;
+    return Math.abs(x - anchor.x) <= tolerance && Math.abs(y - anchor.y) <= tolerance;
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

@@ -38,6 +38,10 @@ export interface DrawingPillSpec {
   color: string;
   /** Drop (don't clamp) the pill when its price renders off the chart area. */
   skipIfOffscreen?: boolean;
+  /** Horizontal placement: 'right' (default — pinned inside the plot's
+   *  right edge) or 'left'. Resolved per drawing from data.pillAlign,
+   *  falling back to chart.options.drawing.pillAlign, then 'right'. */
+  align?: 'left' | 'right';
 }
 
 export interface LaneAwarePill extends DrawingPillSpec {
@@ -59,13 +63,16 @@ export function collectDrawingPills(chart: IChart): DrawingPillSpec[] {
   const drawings = chart.getDrawings();
   if (drawings.length === 0) return [];
   const pills: DrawingPillSpec[] = [];
+  const chartAlign = chart.options.drawing?.pillAlign ?? 'right';
   for (const d of drawings) {
     if (d.data?.show === false) continue;
     const renderer = getDrawingRenderer(d.type) as DrawingRenderer & {
       getPills?: (chart: IChart, drawing: Drawing) => DrawingPillSpec[];
     };
     const specs = renderer?.getPills?.(chart, d);
-    if (specs) pills.push(...specs);
+    if (!specs) continue;
+    const align = d.data?.pillAlign ?? chartAlign;
+    for (const spec of specs) pills.push(align === 'left' ? { ...spec, align: 'left' } : spec);
   }
   return pills;
 }
@@ -88,21 +95,29 @@ export function assignPillLanes(chart: IChart, pills: DrawingPillSpec[]): LaneAw
     .filter(m => !m.p.skipIfOffscreen || (m.rawY >= top - m.h && m.rawY <= bottom + m.h));
   if (measured.length === 0) return [];
 
-  if ((globalThis as any).__PILL_DEBUG__) console.log('lanes: measured', JSON.stringify(measured.map(m => ({rawY: Math.round(m.rawY), h: m.h, skip: m.p.skipIfOffscreen}))), 'top', top.toFixed(0), 'bottom', bottom.toFixed(0));
-  measured.sort((a, b) => a.rawY - b.rawY);
+  // Two independent lane stacks — one per horizontal alignment. A left
+  // pill and a right pill at the same price no longer push each other
+  // down; single-alignment charts behave exactly as before.
+  const byAlign: Record<string, typeof measured> = { left: [], right: [] };
+  for (const m of measured) (byAlign[m.p.align ?? 'right'] as typeof measured).push(m);
 
   const out: LaneAwarePill[] = [];
-  let lastBottom = -Infinity;
-  for (const m of measured) {
-    // Anchor the pill's vertical CENTER on the line's natural Y (matches
-    // how the entry pill related to the entry line). Stack downward when
-    // the previous pill's bottom would overlap.
-    let y = m.rawY - m.h / 2;
-    if (y < lastBottom) y = lastBottom;
-    // Keep single-level pills fully inside the chart area.
-    y = Math.max(top, Math.min(y, bottom - m.h));
-    lastBottom = y + m.h;
-    out.push({ ...m.p, y, h: m.h });
+  for (const stack of ['right', 'left']) {
+    const lanes = byAlign[stack] as typeof measured;
+    if (lanes.length === 0) continue;
+    lanes.sort((a, b) => a.rawY - b.rawY);
+    let lastBottom = -Infinity;
+    for (const m of lanes) {
+      // Anchor the pill's vertical CENTER on the line's natural Y (matches
+      // how the entry pill related to the entry line). Stack downward when
+      // the previous pill's bottom would overlap.
+      let y = m.rawY - m.h / 2;
+      if (y < lastBottom) y = lastBottom;
+      // Keep single-level pills fully inside the chart area.
+      y = Math.max(top, Math.min(y, bottom - m.h));
+      lastBottom = y + m.h;
+      out.push({ ...m.p, y, h: m.h });
+    }
   }
   return out;
 }
@@ -151,32 +166,31 @@ export function drawDrawingPills(ctx: CanvasRenderingContext2D, chart: IChart, p
   if (chartW <= 0) return;
   const layout = chart.options.layout;
   const fontSize = layout.fontSize ?? 12;
-  // Test-harness sentinels: property-only, invisible to canvas state —
-  // lets harnesses bracket exactly the pill pass's paint ops.
-  (ctx as unknown as Record<string, unknown>)['__pillBegin'] = true;
   ctx.save();
   ctx.font = `${fontSize}px ${layout.fontFamily ?? 'system-ui'}`;
-  ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.lineWidth = 1;
 
   for (const pill of pills) {
+    const align = pill.align ?? 'right';
     // Solid bg at 0.9 alpha — readable over both candles and grid lines
     ctx.fillStyle = hexToRgba(pill.color, 0.9, chart.options.layout.textColor);
     const textW = Math.max(...pill.lines.map(l => ctx.measureText(l).width));
     const boxW = Math.min(chartW - 2, textW + SIDE_PAD * 2);
-    // Right-aligned inside the plot; clamp the left edge for very wide
-    // pills on narrow charts (never truncated — text is auto-fitted).
-    const x2 = chartW - RIGHT_PAD;
-    const x1 = Math.max(2, x2 - boxW);
+    // Left- or right-aligned inside the plot by 10px margin; clamp for
+    // very wide pills on narrow charts (never truncated — auto-fitted).
+    const x1 = align === 'left'
+      ? Math.min(chartW - boxW - 2, RIGHT_PAD)
+      : Math.max(2, chartW - RIGHT_PAD - boxW);
     roundRect(ctx, x1, pill.y, boxW, pill.h, 3);
     ctx.fill();
 
     // AA-contrast text on the pill: dark on bright pill bg, near-white on dark.
     ctx.fillStyle = luminance(resolvePillHex(pill.color)) > 140 ? '#0f0f0f' : '#f5f5f5';
+    ctx.textAlign = align;
     let ty = pill.y + 4;
     for (const line of pill.lines) {
-      ctx.fillText(line, x1 + boxW - SIDE_PAD, ty);
+      ctx.fillText(line, align === 'left' ? x1 + SIDE_PAD : x1 + boxW - SIDE_PAD, ty);
       ty += fontSize + LINE_GAP;
     }
   }
@@ -185,7 +199,6 @@ export function drawDrawingPills(ctx: CanvasRenderingContext2D, chart: IChart, p
   // Restore alignment defaults to match Renderer's contract
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  (ctx as unknown as Record<string, unknown>)['__pillEnd'] = true;
 }
 
 function resolvePillHex(color: string): string {

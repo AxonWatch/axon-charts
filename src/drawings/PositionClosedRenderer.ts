@@ -156,13 +156,13 @@ export class PositionClosedRenderer implements DrawingRenderer {
     ];
   }
 
-  hitTest(x: number, y: number, chart: IChart, d: Drawing): boolean {
+  hitTest(x: number, y: number, chart: IChart, d: Drawing, tolerance: number = 6): boolean {
     if (d.price == null || d.price2 == null) return false;
     const entry = resolveAnchor(chart, { barIndex: d.barIndex, time: d.time, price: d.price });
     if (!entry) return false;
     const exit = resolveAnchor(chart, { barIndex: d.barIndex2, time: d.time2, price: d.price2 });
     if (!exit) return false;
-    return pointToSegmentDistance(x, y, entry.x, entry.y, exit.x, exit.y) <= 6;
+    return pointToSegmentDistance(x, y, entry.x, entry.y, exit.x, exit.y) <= tolerance;
   }
 
   getHandles(chart: IChart, d: Drawing): DrawingHandle[] {

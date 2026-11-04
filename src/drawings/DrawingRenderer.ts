@@ -65,11 +65,14 @@ export interface DrawingRenderer<T extends Drawing = Drawing> {
    * line, inside the box, near the endpoint handle, etc.). Used for
    * hover highlighting and drag-start detection.
    *
+   * `tolerance` lets the interaction layer widen the hit zone for
+   * finger input (default per-renderer: 6px mouse-grade).
+   *
    * Optional — renderers without hitTest are not interactive. The
    * interaction layer treats them as pass-through (cursor goes "through"
    * them to the chart below).
    */
-  hitTest?(x: number, y: number, chart: IChart, drawing: T): boolean;
+  hitTest?(x: number, y: number, chart: IChart, drawing: T, tolerance?: number): boolean;
 
   /**
    * Return the draggable handles for this drawing. Each handle has an
@@ -95,4 +98,18 @@ export interface DrawingRenderer<T extends Drawing = Drawing> {
    * all label pixels so stacking across drawings works.
    */
   getPills?(chart: IChart, drawing: T): DrawingPillSpec[];
+
+  /**
+   * Declare which axes this drawing may be dragged along.
+   *
+   * Absent → free movement on both axes (the default for all types that
+   * are anchored in time AND price: position, trendline, box, …).
+   * Price-level drawings return `{ time: false, price: true }` so body
+   * and handle drags only change the level: `hline`, `order`.
+   * Time-only drawings (`vline`) return `{ time: true, price: false }`.
+   *
+   * The interaction layer filters drag updates through this declaration,
+   * keeping the cursor hint and the actual movement in agreement.
+   */
+  getDragAxes?(chart: IChart, drawing: T): { time: boolean; price: boolean };
 }

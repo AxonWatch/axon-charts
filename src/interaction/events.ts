@@ -10,6 +10,8 @@ import { DrawingInteraction } from './drawings.js';
 export class EventManager {
   private chart: IChart;
   private isDragging: boolean = false;
+  /** True while a single-finger touch drags a drawing (not the chart). */
+  private touchDraggingDrawing: boolean = false;
   private lastMouseX: number = 0;
   private lastMouseY: number = 0;
   private lastTouchDistance: number = 0;
@@ -80,7 +82,23 @@ export class EventManager {
     if (e.key === 'Delete' || e.key === 'Backspace') {
       const selectedId = this.chart.getSelectedDrawingId();
       if (selectedId != null) {
-        e.preventDefault();
+        const drawing = this.chart.getDrawings().find(d => d.id === selectedId);
+        // Interactive delete is vetoable: a host-managed drawing (e.g. a
+        // live order line) can refuse removal. Programmatic removeDrawing
+        // never emits — this is the only interactive delete site.
+        if (drawing && this.chart.onDrawingChange) {
+          const allowed = this.chart.onDrawingChange({
+            phase: 'delete',
+            drawing,
+            before: drawing,
+            after: null,
+            handle: null
+          }) !== false;
+          e.preventDefault();
+          if (!allowed) return;
+        } else {
+          e.preventDefault();
+        }
         this.chart.removeDrawing(selectedId);
         this.chart.selectDrawing(null);
       }
@@ -762,16 +780,36 @@ export class EventManager {
   private handleTouchStart = (e: TouchEvent): void => {
     e.preventDefault();
     if (e.touches.length === 1) {
+      // Drawing priority: a touch starting on a drawing handle/body drags
+      // the drawing (18px finger tolerance); otherwise the gesture pans.
+      const rect = this.chart.mainCanvas.getBoundingClientRect();
+      const touchX = e.touches[0].clientX - rect.left;
+      const touchY = e.touches[0].clientY - rect.top;
+      if (this.drawingInteraction.onMouseDown(touchX, touchY, true)) {
+        this.touchDraggingDrawing = true;
+        this.isDragging = false;
+        return;
+      }
+      this.touchDraggingDrawing = false;
       this.isDragging = true;
       this.lastMouseX = e.touches[0].clientX;
     } else if (e.touches.length === 2) {
       this.isDragging = false;
+      this.touchDraggingDrawing = false;
       this.lastTouchDistance = this.getTouchDistance(e.touches);
     }
   }
 
   private handleTouchMove = (e: TouchEvent): void => {
     e.preventDefault();
+    if (this.touchDraggingDrawing && e.touches.length === 1) {
+      const rect = this.chart.mainCanvas.getBoundingClientRect();
+      this.drawingInteraction.onMouseMove(
+        e.touches[0].clientX - rect.left,
+        e.touches[0].clientY - rect.top
+      );
+      return;
+    }
     if (this.isDragging && e.touches.length === 1) {
       const touch = e.touches[0];
       this.chart.state.offsetX += touch.clientX - this.lastMouseX;
@@ -815,6 +853,10 @@ export class EventManager {
 
   private handleTouchEnd = (e: TouchEvent): void => {
     e.preventDefault();
+    if (this.touchDraggingDrawing) {
+      this.drawingInteraction.onMouseUp();
+      this.touchDraggingDrawing = false;
+    }
     if (e.touches.length === 0) this.isDragging = false;
   }
 
