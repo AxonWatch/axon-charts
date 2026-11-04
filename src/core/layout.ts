@@ -7,6 +7,19 @@ export const LAYOUT = {
   TOP_MARGIN: 40,
   BOTTOM_MARGIN: 35,
   RIGHT_GAP: 60,
+
+  // === Resize Guards ===
+  /**
+   * Containers at or below this measured dimension (either axis) are
+   * treated as HIDDEN: resize() returns early and chart geometry stays
+   * untouched, so hide/show cycles (ResizeObserver driving 1px/0px
+   * content rect while a container is display:none or animating shut)
+   * can never corrupt the viewport anchor. The second, semantic guard
+   * (re-anchor skipped when the chart-area width cannot fit one bar)
+   * covers intermediate widths like 40px where the area is already
+   * zero/negative. See Chart.resize().
+   */
+  RESIZE_MIN_DIM: 2,
   
   // === Label Styling ===
   LABEL_HEIGHT: 20,

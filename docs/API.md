@@ -116,6 +116,8 @@ Resizes the chart to specified dimensions, or reads container size if omitted.
 **Smart Resize Behavior:**
 - If **auto-scroll is enabled** — anchors to the latest candle
 - If **auto-scroll is disabled** — preserves the visible center point
+- **Hidden-container guard** — containers measuring ≤ `RESIZE_MIN_DIM` (2px default) on either axis are treated as hidden: the resize is a no-op and the last visible geometry is kept untouched. This is what makes hide/show cycles (e.g. a `display:none` tile during tab/layout work) preserve the viewport exactly instead of leaking a corrupted offset. Containers that animatingly shrink past the point where the chart area can no longer fit one bar (`width − axisWidth < barWidth`) also skip the re-anchor step for the same reason.
+- After the re-anchor, the auto-scroll follow flag is re-evaluated against the final geometry (a resize alone can never demote a following chart to pinned; `isAutoScrolling()` reflects what is on screen)
 - Re-entrant calls prevented via `isResizing` guard
 - `ResizeObserver` and `window.resize` events both handled with deduplication
 - Skips resize if width/height haven't actually changed
@@ -969,7 +971,7 @@ try {
 Notes:
 - The event reports `fromTime`/`toTime` from ACTUAL loaded bars. If a restored window falls partly outside the loaded dataset, clamp your fetches to what you actually hold.
 - `setVisibleRange` throws when either timestamp is not found in the current data — persist timestamps you know exist or degrade to `scrollToLatest()`.
-- A pinned historical restore does **not** change auto-follow state by itself. If auto-follow was engaged (see `isAutoScrolling()`), the next live bar rolls the viewport by one bar; user interaction (pan/scroll) re-evaluates follow automatically. Programmatic follow control is on the roadmap — for now, prefer restoring through `viewLatest()`/user-gesture equivalents or re-anchoring follow with `scrollToLatest()` for live-edge saves.
+- A pinned historical restore sets the follow flag from the restored geometry (v1.7.2): `setVisibleRange`/`scrollToTime`/`fitContent`/`zoomIn`/`zoomOut`/`setBarSpacing` re-evaluate `checkAutoScrollState()` after their re-anchor, so a window pinned away from the live edge reads pinned and the chart no longer rolls one bar per live tick while the flag disagreed with the screen (the earlier roadmap item is resolved geometrically — until a pinned window is re-anchored at the live edge, follow stays off). `viewLatest()`/`scrollToLatest()` keep their explicit follow semantics (no change / re-engage).
 ```
 
 ```typescript
@@ -1096,7 +1098,8 @@ chart.timeScale().zoomIn(factor?: number, x?: number): void
 chart.timeScale().zoomOut(factor?: number, x?: number): void
 ```
 
-- `setVisibleRange(from, to)` — adjusts barWidth and offsetX to fit the time range. Throws if timestamps not found or `from >= to`.
+- `setVisibleRange(from, to)` — adjusts barWidth and offsetX to fit the time range. Throws if timestamps not found or `from >= to`. Call after the container has a real layout size — on a degenerate window (chart-area width below one bar) the fitted bar width clamps to `minBarSpacing` and is re-fitted on the next real resize.
+- `getVisibleRange()` — **the exact inverse of `setVisibleRange`** (v1.7.2 behavior change): the returned window, fed back into `setVisibleRange()`, reproduces the same bar width and anchor at the current chart width (previously each save→restore roundtrip shrank the zoom slightly). A window saved with an earlier version and restored under 1.7.2 shifts by at most ~2 bars, once. The same shift applies to the LLM-context `viewport.visibleRange` snapshot.
 - `zoomIn(factor, x?)` — zooms toward center (default) or specified x-coordinate. Clamped by min/max barSpacing. `zoomOut()` is `zoomIn(1/factor)`.
 
 #### Scrolling

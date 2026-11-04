@@ -1,5 +1,5 @@
 import { Chart } from '../core/chart.js';
-import { indexToX, xToIndex, deriveVisibleStartIdx, calculateRightEdgeOffset } from '../utils/projection.js';
+import { indexToX, xToIndex, calculateRightEdgeOffset } from '../utils/projection.js';
 import { Bar, ChartOptions } from '../types/index.js';
 
 /**
@@ -70,13 +70,28 @@ export class TimeScaleAPI {
     // Notify viewport listeners (documented contract: onVisibleRangeChange
     // fires from programmatic APIs too — restore/backfill flows depend on it)
     this.chart.triggerVisibleRangeChange();
+
+    // Flag truth: the newly-anchored view defines follow state
+    // (a remote window reads pinned, the live edge reads following).
+    // Excludes viewLatest/scrollToLatest which own explicit follow semantics.
+    this.chart.refreshAutoScrollState();
   }
 
   /**
-   * Get the current visible time range
-   * @returns Object with 'from' and 'to' timestamps
+   * Get the current visible time range.
    *
-   * Returns the actual timestamps visible on screen.
+   * Defined as the EXACT INVERSE of setVisibleRange(): the returned
+   * [from, to] window, fed back into setVisibleRange(), reproduces the
+   * same bar width and anchor (within sub-bar rounding) at the current
+   * chart width. Previously the getter counted half-cut edge bars plus
+   * one extra slot relative to the setter's own normalization, so every
+   * save→restore roundtrip shrank the zoom a little (creep).
+   *
+   * Semantics (v1.7.2 behavior change, documented):
+   *   count  = round(chartWidth / barWidth)
+   *   anchor = round(-(offsetX + barWidth/2) / barWidth)  <- the bar whose
+   *            center setVisibleRange() would pin at the left edge
+   *   from   = clamp(anchor), to = clamp(from + count - 1)
    */
   getVisibleRange(): { from: number; to: number } {
     const data = this.chart.dataManager.data;
@@ -84,19 +99,16 @@ export class TimeScaleAPI {
       return { from: 0, to: 0 };
     }
 
-    const { w, barWidth, axisWidth } = this.chart.state;
-    const chartWidth = w - axisWidth;
-
-    // Get visible indices
-    const startIdx = deriveVisibleStartIdx(this.chart.state, data.length);
-    const endIdx = Math.min(
-      startIdx + Math.ceil(chartWidth / barWidth) + 1,
-      data.length - 1
-    );
+    const { w, barWidth, axisWidth, offsetX } = this.chart.state;
+    const chartWidth = Math.max(1, w - axisWidth);
+    const count = Math.max(1, Math.round(chartWidth / barWidth));
+    const anchorIdx = Math.round(-(offsetX + barWidth / 2) / barWidth);
+    const fromIdx = Math.max(0, Math.min(anchorIdx, data.length - 1));
+    const endIdx = Math.max(0, Math.min(fromIdx + count - 1, data.length - 1));
 
     return {
-      from: data[startIdx]?.time ?? 0,
-      to: data[Math.max(0, endIdx)]?.time ?? 0
+      from: data[fromIdx]?.time ?? 0,
+      to: data[endIdx]?.time ?? 0
     };
   }
 
@@ -157,6 +169,11 @@ export class TimeScaleAPI {
 
     // Notify viewport listeners (documented contract)
     this.chart.triggerVisibleRangeChange();
+
+    // Flag truth: the newly-anchored view defines follow state
+    // (a remote window reads pinned, the live edge reads following).
+    // Excludes viewLatest/scrollToLatest which own explicit follow semantics.
+    this.chart.refreshAutoScrollState();
   }
 
   /**
@@ -197,6 +214,11 @@ export class TimeScaleAPI {
 
     // Notify viewport listeners (documented contract)
     this.chart.triggerVisibleRangeChange();
+
+    // Flag truth: the newly-anchored view defines follow state
+    // (a remote window reads pinned, the live edge reads following).
+    // Excludes viewLatest/scrollToLatest which own explicit follow semantics.
+    this.chart.refreshAutoScrollState();
   }
 
   /**
@@ -294,6 +316,11 @@ export class TimeScaleAPI {
 
     // Notify viewport listeners (documented contract)
     this.chart.triggerVisibleRangeChange();
+
+    // Flag truth: the newly-anchored view defines follow state
+    // (a remote window reads pinned, the live edge reads following).
+    // Excludes viewLatest/scrollToLatest which own explicit follow semantics.
+    this.chart.refreshAutoScrollState();
   }
 
   /**
@@ -327,6 +354,11 @@ export class TimeScaleAPI {
 
     // Notify viewport listeners (documented contract)
     this.chart.triggerVisibleRangeChange();
+
+    // Flag truth: the newly-anchored view defines follow state
+    // (a remote window reads pinned, the live edge reads following).
+    // Excludes viewLatest/scrollToLatest which own explicit follow semantics.
+    this.chart.refreshAutoScrollState();
   }
 
   /**

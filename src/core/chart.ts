@@ -546,6 +546,20 @@ export class Chart {
       const newWidth = Math.max(1, targetWidth);
       const newHeight = Math.max(1, targetHeight);
 
+      // === Hidden-container guard ===
+      // A container at/below RESIZE_MIN_DIM on either axis cannot render
+      // meaningful geometry (display:none reads 0; animation shrink-downs
+      // pass through degenerate widths). Previously Math.max(1, …) processed
+      // these as real 1px charts: the preserve-center re-anchor stored a
+      // corrupt offset (negative chart area → offset pointing hours into the
+      // future), and on show-back the re-anchor was skipped because the
+      // "old center" no longer resolved — leaving a window shifted far into
+      // the future. Now: keep the last sane geometry untouched; the next
+      // resize at a visible size re-anchors correctly from it.
+      if (newWidth <= LAYOUT.RESIZE_MIN_DIM || newHeight <= LAYOUT.RESIZE_MIN_DIM) {
+        return;
+      }
+
       // Skip if dimensions haven't actually changed (prevents unnecessary redraws)
       if (this.state.w === newWidth && this.state.h === newHeight) {
         return;
@@ -589,18 +603,28 @@ export class Chart {
       try {
         if (isAutoScrolling && !this.dataManager.isEmpty) {
           // Option 1: Anchor to latest candle (user is watching live data)
-          this.state.offsetX = calculateRightEdgeOffset(
-            this.dataManager.length,
-            this.state.barWidth,
-            this.state.w,
-            this.state.rightGap,
-            this.state.axisWidth
-          );
+          // Same chart-area guard as Option 2: on degenerate widths
+          // (area can't fit one bar) the right-edge formula yields a
+          // nonsense offset — skip and keep the existing position.
+          if ((this.state.w - this.state.axisWidth) >= this.state.barWidth) {
+            this.state.offsetX = calculateRightEdgeOffset(
+              this.dataManager.length,
+              this.state.barWidth,
+              this.state.w,
+              this.state.rightGap,
+              this.state.axisWidth
+            );
+          }
         } else if (!this.dataManager.isEmpty) {
           // Option 2: Preserve visible center (user is viewing historical data)
           // Use the pre-computed center index (computed before barWidth scaling
           // so the coordinate system was still consistent).
-          if (preservedCenterIdx >= 0) {
+          // Chart-area guard: if the NEW area cannot show even one bar
+          // (width minus axis ≤ 0 on animating/collapsed containers), skip
+          // the re-anchor entirely — keeping the current offset is the only
+          // non-corrupting choice, and a later resize at a real size takes
+          // over normally.
+          if (preservedCenterIdx >= 0 && (this.state.w - this.state.axisWidth) >= this.state.barWidth) {
             const newChartAreaWidth = this.state.w - this.state.axisWidth;
             const targetCenterPixelX = newChartAreaWidth / 2;
             const targetIndexX = preservedCenterIdx * this.state.barWidth;
@@ -653,6 +677,13 @@ export class Chart {
         this.render();
         // Trigger visible range change callback after resize
         this.triggerVisibleRangeChange();
+
+        // Re-sync the follow flag AFTER the re-anchor (the flag decides
+        // which recovery branch a later resize takes — it must match what
+        // is on screen now). noDemote: resize alone never demotes a
+        // following chart. Runs after the event so a promotion →
+        // following chart renders its live edge next frame.
+        this.eventManager.checkAutoScrollState(true);
       } catch (renderError) {
         console.warn('AxonCharts: Render failed during resize:', renderError);
       }
@@ -1747,6 +1778,18 @@ export class Chart {
   }
 
   public isAutoScrolling(): boolean { return this.eventManager.isAutoScrolling(); }
+
+  /**
+   * Re-evaluate the auto-scroll follow flag against current geometry.
+   *
+   * @param noDemote — resize path passes true so a resize alone can
+   * never demote a following chart to pinned. Programmatic viewport
+   * APIs pass false: the flag should reflect the newly-anchored view
+   * (a pinned remote window reads pinned, the live edge reads following).
+   */
+  public refreshAutoScrollState(noDemote: boolean = false): void {
+    this.eventManager.checkAutoScrollState(noDemote);
+  }
   public scrollToLatest(): void { this.eventManager.scrollToLatest(); }
 
   /**

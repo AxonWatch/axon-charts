@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [1.7.2] - UNRELEASED
 
+### Fixed — hidden-container resize corruption (viewport jumping hours into the future)
+- **Consumer-reported**: a chart panned back in history whose container was hidden (`display:none` — ResizeObserver drives a 0px content rect) then re-shown ended up with its visible window sitting hours into the future, with no data change. Reproduced live on 1.7.1.
+- **Root chain (three intentional behaviors colliding at degenerate widths):**
+  1. `resize()` processed a hidden container as a real 1px chart (`Math.max(1, …)` clamped instead of skipping).
+  2. The preserve-center re-anchor (an intentional feature — keep the bar at the chart center fixed across resizes) ran with a NEGATIVE chart area (`1 − 60px axis = −59`), storing an offset that placed the preserved bar far off the left edge = a future-shifted window.
+  3. On show-back the re-anchor was skipped (the "old center" was now invalid: `(1 − 60)/2 < 0`), so the corrupt offset persisted. Auto-scroll-following charts recovered through the other branch — hence "only some charts".
+- **Fix — two guards:**
+  - Early return in `resize()` when the measured width or height is ≤ `RESIZE_MIN_DIM` (2px, new layout constant): the last visible geometry is kept untouched, and the next resize at a real size re-anchors correctly from it.
+  - Skip the re-anchor step when the new chart area cannot fit one bar (`width − axisWidth < barWidth`) — covers containers animating shut through 40px/20px etc., where the chart area is already zero/negative. Both the preserve-center branch AND the auto-scroll right-edge branch are guarded (the latter wrote nonsense offsets at degenerate widths while the follow flag was stale).
+- **Follow-flag truth on resize** — `checkAutoScrollState()` (previously input-events-only) now also runs at the end of `resize()`, re-syncing the flag with what is on screen. A resize alone can never demote a following chart to pinned (with narrow `barWidth` the default right gap can exceed the 8-bar live-edge math, which would otherwise falsely demote). `chart.isAutoScrolling()` remains the public truth source.
+- Harness: pinned 3.5h-equivalent → 1px-hide → show: identical window; gradual shrink through 40/20/5px → return at a different size: anchor kept, no future jump; prepend-while-hidden keeps the window by timestamp; parked chart stays parked and a following chart stays following through resize; v1.7.1 event contract + v1.7.0 budget regressions intact. Real-Chrome check with a live ResizeObserver: report's exact scenario — visible window identical before/after hide/show (`ok: true`).
+
+### Fixed — `getVisibleRange()`/`setVisibleRange()` are now exact inverses (**behavior change**)
+- **Consumer-reported asymmetry**: the getter counted half-cut edge bars plus one extra slot, so every save-a-window → restore-by-times roundtrip shrank the zoom a little; saved chart states crept each reload (measured: 17:30→07:30 becomes 21:15→09:30 after a hide/show cycle with no data change).
+- `getVisibleRange()` is redefined to the setter's own anchoring convention (`count = round(chartWidth / barWidth)`, anchor bar = `round(-(offsetX + barWidth/2)/barWidth)`). Roundtrip now reproduces the same bar width (drift < 0.0001px measured) — no creep.
+- **The LLM context `viewport.visibleRange` reports the same shift** (~2 bars, one-time; saved snapshots restore with a one-time shift, harmless).
+- Harness: get→set→get roundtrips stable at barWidths 4/11/30 (window indices and bar width converge after the one-time quantization and never creep again).
+
 ### Fixed — level-pill label system for trading drawings (was: truncated axis-column labels)
 - **Consumer-reported display bug**: `position`/`order` labels drew their text into the PRICE-AXIS column (`fillRect(chartW, …, axisWidth, h)` + right-aligned text). The strings (`"SELL LIMIT 0.0157 @ 77001.2"` ≈ 200px) never fit the ~60px column — text overflowed left over the candles behind a nearly invisible 18%-alpha box, and on the right the string was cut mid-glyph (price silently missing from the label). SL/TP values existed only as unlabeled dashed lines, and liquidation-price lines had no label support at all.
 - **New shared pill system** (`drawings/LevelLabel.ts`): price-level labels are now auto-measured, right-aligned pills drawn INSIDE the plot area (10px right pad) — never truncated, never shift the axis layout. Solid 90%-alpha fill in the line's color with luminance-chosen dark/near-white text for readable contrast.

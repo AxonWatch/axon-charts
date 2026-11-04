@@ -824,7 +824,20 @@ export class EventManager {
     return Math.sqrt(dx * dx + dy * dy);
   }
 
-  private checkAutoScrollState(): void {
+  /**
+   * Re-evaluate the auto-scroll follow flag against the current geometry.
+   * Public so Chart.resize() can re-sync the flag after a re-anchor —
+   * previously it ran only on input events, so the flag could disagree
+   * with what is on screen after a resize.
+   *
+   * @param noDemote — when true (resize path), a chart that was FOLLOWING
+   * is never demoted to pinned by the check alone. A resize re-anchors a
+   * following chart to the right edge; with narrow barWidths the default
+   * right gap can exceed the 8-bar live-edge buffer math, which would
+   * otherwise demote a correctly-following chart. Promotion (pinned →
+   * following) remains allowed: the flag then matches what is on screen.
+   */
+  public checkAutoScrollState(noDemote: boolean = false): void {
     const { w, barWidth, axisWidth, offsetX } = this.chart.state;
     const dataLength = this.chart.dataManager.length;
     const barsVisible = Math.ceil((w - axisWidth) / barWidth);
@@ -840,6 +853,10 @@ export class EventManager {
     const atRightEdge = latestBarVisible && (rawFirstVisible + barsVisible >= dataLength - AUTOSCROLL_BUFFER);
 
     const wasAutoScrolling = this.autoScrollEnabled;
+    // Resize path: resize alone may never demote a following chart.
+    if (noDemote && wasAutoScrolling) {
+      return;
+    }
     this.autoScrollEnabled = atRightEdge;
 
     if (wasAutoScrolling !== this.autoScrollEnabled) {
