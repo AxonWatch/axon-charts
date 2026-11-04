@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.8.0] - UNRELEASED
+## [1.8.0] - 2026-11-04
 
 ### Added — drawing drag lifecycle events (`onDrawingChange`)
 - **Lifecycle invariant:** every `start` is followed by exactly one terminal phase (`end` or `cancel`); `delete` is standalone (never preceded by `start`); `destroy()` is silent. The invariant holds across every gesture end: mouseup inside/outside the canvas, Escape, Delete/Backspace mid-drag (acts as cancel), a second touch finger, `touchcancel`, window blur, and vetoed `start`/`end` (both close with `cancel`).
