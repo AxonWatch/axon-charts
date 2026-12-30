@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.1] - UNRELEASED
+
+### Technical
+- Added a committed Node-based regression suite (`test/`, built-in `node:test`, fake-DOM/canvas harness) covering streaming, time-axis geometry, sub-panes, drawing lifecycle, AI context, persistence and packaging, plus a real-browser smoke test (system Chrome via CDP) and a dedicated CI validation workflow. No runtime dependencies added.
+
 ## [1.8.0] - 2026-11-04
 
 ### Added — drawing drag lifecycle events (`onDrawingChange`)

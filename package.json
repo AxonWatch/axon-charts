@@ -28,7 +28,10 @@
     "dev": "node esbuild.config.js --watch",
     "prepublishOnly": "npm run build",
     "serve": "npx serve .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/ensure-build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser-smoke.mjs"
   },
   "keywords": [
     "candlestick",
