@@ -123,6 +123,19 @@ test('callback matrix is consistent across standard and fast streaming', () => {
   }
 });
 
+test('fast rollover delivers close then update', () => {
+  const bars = makeBars(5);
+  const log = [];
+  const chart = createChart({
+    onCandleClose: () => log.push('close'),
+    onDataUpdate: () => log.push('update')
+  }, bars);
+  log.length = 0;
+  chart.updateLastBarFast(nextBar(bars[4]));
+  assert.deepEqual(log, ['close', 'update']);
+  chart.destroy();
+});
+
 test('callback ordering: close before render/update, update after render for standard', () => {
   const bars = makeBars(5);
   const log = [];

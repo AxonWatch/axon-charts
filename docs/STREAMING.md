@@ -6,10 +6,18 @@ Axon Charts works with both pre-aggregated kline data and raw price tick streams
 
 | Data Type | What You Send | What the Library Does |
 |-----------|---------------|-----------------------|
-| **Kline / OHLC** | Pre-closed candles `{time, open, high, low, close}` | Direct `updateLastBar()` — appends new candles, renders immediately |
-| **Raw Tick Stream** | Individual `{price, timestamp}` | You maintain the current candle in memory, call `updateLastBar()` on every tick |
+| **Kline / OHLC** | Live candles `{time, open, high, low, close}` | `updateLastBar()` — updates the current candle when the timestamp is unchanged, appends a new candle when the timestamp advances |
+| **Raw Tick Stream** | Individual `{price, timestamp}` | You aggregate the current candle in memory; call `updateLastBar()` on every tick and let the library insert the candle exactly once |
 
-The `DataManager.updateLastBar()` method automatically detects whether the incoming bar belongs to a new time period (appends a new candle) or the current period (updates the visible high/low/close).
+`DataManager.updateLastBar()` distinguishes the actual candle lifecycle:
+
+| Incoming timestamp | Outcome | Events |
+|---|---|---|
+| Empty dataset | `initialized` — first bar inserted | `onDataUpdate` |
+| Same as the last bar | `updated` — current candle updated in place | `onDataUpdate` |
+| Newer than the last bar | `appended` — new candle added (evicting the oldest at `data.maxBars`) | `onCandleClose(previous)` then `onDataUpdate([bar])` |
+
+**Never call `appendBar()` for a candle that is already managed by `updateLastBar()`.** `updateLastBar()` appends the new candle automatically when the period changes; an extra `appendBar(currentCandle)` duplicates the previous candle (`[100, 100, 200, 200, ...]`).
 
 ## Basic Streaming Pattern
 
@@ -22,11 +30,7 @@ function onPriceTick(price: number, timestamp = Date.now(), volume = 0) {
   const candleStart = Math.floor(timestamp / TIMEFRAME_MS) * TIMEFRAME_MS;
 
   if (!currentCandle || currentCandle.time !== candleStart) {
-    // Close the previous candle — push it as a completed bar
-    if (currentCandle) {
-      chart.appendBar(currentCandle);
-    }
-    // Open a new candle at the current price
+    // Open a new candle — updateLastBar() appends it automatically
     currentCandle = {
       time: candleStart,
       open: price,
@@ -43,6 +47,7 @@ function onPriceTick(price: number, timestamp = Date.now(), volume = 0) {
     currentCandle.volume = (currentCandle.volume || 0) + volume;
   }
 
+  // Updates the current candle, or appends a new one when the timestamp advances.
   chart.updateLastBar(currentCandle);
 }
 ```
@@ -56,7 +61,7 @@ For tick streams with 10+ ticks/second, use `updateLastBarFast()` instead of `up
 chart.updateLastBarFast(currentCandle);
 ```
 
-**When a new candle period starts**, `updateLastBarFast()` automatically falls back to a full render (including auto-scroll).
+**When a new candle period starts**, `updateLastBarFast()` automatically falls back to a full render (including auto-scroll) and delivers the candle-close and data-update callbacks exactly like the standard method. The same-no-extra-append rule applies.
 
 **Periodically call `chart.render()`** to refresh axes/grid/price range, for example every 20 ticks, or once per second:
 
@@ -77,7 +82,7 @@ function onPriceTick(price, timestamp) {
 | Update Method | Operations per Call | Use When |
 |--------------|-------------------|----------|
 | `updateLastBar()` | Full render: price scale, all candles, grid, axes, current price line, watermark, viewport composition, crosshair | Data frequency < 5 updates/sec, or after candle close |
-| `updateLastBarFast()` | Single candle re-draw + viewport composite only | High-frequency streams (10-1000 ticks/sec) |
+| `updateLastBarFast()` | Single candle re-draw + viewport composite only (full render on candle rollover) | High-frequency streams (10-1000 ticks/sec) |
 
 ## Complete Example
 
@@ -101,9 +106,8 @@ ws.onmessage = (event) => {
   const candleStart = Math.floor(timestamp / TIMEFRAME_MS) * TIMEFRAME_MS;
 
   if (!currentCandle || currentCandle.time !== candleStart) {
-    if (currentCandle) {
-      chart.appendBar(currentCandle);
-    }
+    // New period: opening a fresh candle is enough — updateLastBarFast()
+    // appends it automatically when called below.
     currentCandle = {
       time: candleStart,
       open: price,
@@ -119,7 +123,7 @@ ws.onmessage = (event) => {
     currentCandle.volume = (currentCandle.volume || 0) + volume;
   }
 
-  // Fast path for every tick
+  // Fast path for every tick (falls back to full render on a new candle)
   chart.updateLastBarFast(currentCandle);
 
   // Full render every 20 ticks
@@ -128,6 +132,19 @@ ws.onmessage = (event) => {
   }
 };
 ```
+
+## Callback Timing
+
+Both live update methods deliver the same notifications for a candle transition:
+
+| Operation | `onCandleClose` | `onDataUpdate` | Order |
+|---|---|---|---|
+| First live bar (empty dataset) | — | once | `onDataUpdate` |
+| Same-candle update (standard) | — | once | after the render |
+| Same-candle update (fast) | — | once | before the lightweight redraw (plugins can refresh calculations first) |
+| Candle rollover (standard or fast) | once per valid transition | once | `onCandleClose(previousFinalized)` → render → `onDataUpdate([bar])` |
+
+`onCandleClose` receives the finalized previous candle; `onDataUpdate` receives the incoming bar. Bulk loads (`setData`, `prependData`) and explicit `appendBar()` never emit `onCandleClose`. At `data.maxBars` capacity, a rollover that evicts the oldest bar still emits both callbacks exactly once.
 
 ## Throttling
 
@@ -167,15 +184,18 @@ const response = await fetch('https://api.example.com/klines?symbol=BTCUSDT&inte
 const bars = await response.json();
 chart.setData(bars);
 
-// 2. Start streaming
-currentCandle = { ...bars[bars.length - 1] }; // Use last bar as starting point
+// 2. Start streaming from the last historical candle
+currentCandle = { ...bars[bars.length - 1] };
 const ws = new WebSocket('wss://api.example.com/trades?symbol=BTCUSDT');
 ```
 
 ## API Reference
 
-- `chart.updateLastBar(bar)` — Full render. Handles both new candles (append) and live updates.
-- `chart.updateLastBarFast(bar)` — Lightweight update. Re-draws only the last candle. Falls back to full render on new candle.
-- `chart.appendBar(bar)` — Push a completed candle. Triggers auto-scroll.
-- `chart.setData(bars)` — Replace all data. Use for initial history load.
-- `chart.render()` — Full re-render including axes, grid, price scale.
+| Method | Purpose | `onCandleClose` | `onDataUpdate` |
+|---|---|---|---|
+| `chart.setData(bars)` | Replace all data (initial history load) | — | — |
+| `chart.prependData(bars)` | Prepend older history without shifting the viewport | — | once with the prepended bars |
+| `chart.appendBar(bar)` | Explicitly append an already-completed bar (later timestamp). Triggers auto-scroll. Do **not** use for a candle managed by `updateLastBar()` | — | once with the bar |
+| `chart.updateLastBar(bar)` | Standard live update: updates the current candle or appends a new one when its timestamp advances | once per valid rollover | once per accepted update |
+| `chart.updateLastBarFast(bar)` | Lightweight live update for high-frequency streams; full render on rollover | once per valid rollover | once per accepted update |
+| `chart.render()` | Full re-render including axes, grid, price scale | — | — |
