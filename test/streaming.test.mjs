@@ -319,3 +319,40 @@ test('AX-16: historical viewport with retention smaller than visible capacity an
     chart.destroy();
   }
 });
+
+
+test('retention limit of one bar and autoCleanup disabled streaming', () => {
+  // maxBars = 1
+  {
+    const bars = makeBars(1);
+    let closes = 0, updates = 0;
+    const chart = createChart({ data: { maxBars: 1, autoCleanup: true }, onCandleClose: () => closes++, onDataUpdate: () => updates++ }, bars);
+    updates = 0; closes = 0;
+    let last = bars[0];
+    for (let i = 0; i < 5; i++) {
+      last = nextBar(last, 200 + i);
+      chart.updateLastBar(last);
+    }
+    assert.equal(chart.getData().length, 1);
+    assert.equal(chart.getData()[0].time, last.time);
+    assert.equal(closes, 5);
+    assert.equal(updates, 5);
+    assertValidViewport(chart, 'maxBars1');
+    chart.destroy();
+  }
+  // autoCleanup disabled: data grows past maxBars and rollover callbacks still fire
+  {
+    const bars = makeBars(3);
+    let closes = 0;
+    const chart = createChart({ data: { maxBars: 3, autoCleanup: false }, onCandleClose: () => closes++ }, bars);
+    let last = bars[2];
+    for (let i = 0; i < 5; i++) {
+      last = nextBar(last, 400 + i);
+      chart.updateLastBar(last);
+    }
+    assert.equal(chart.getData().length, 8);
+    assert.equal(closes, 5);
+    assertValidViewport(chart, 'autoCleanupOff');
+    chart.destroy();
+  }
+});

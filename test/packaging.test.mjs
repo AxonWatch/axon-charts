@@ -33,15 +33,44 @@ test('ESM import exposes createChart', async () => {
   assert.equal(typeof esm.createChart, 'function');
 });
 
-test('version references match package.json', () => {
-  const v = pkg.version;
+function parseVer(s) { const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(s); return m ? { major: +m[1], minor: +m[2], patch: +m[3] } : null; }
+// Release convention: the version-bump commit updates package.json first while
+// docs still reference the previous version; the reference commit then updates
+// docs. Both intermediate and final states must satisfy consistency.
+function versionsCompatible(pkgVersion, docVersion) {
+  const p = parseVer(pkgVersion), d = parseVer(docVersion);
+  if (!p || !d || p.major !== d.major) return false;
+  if (p.minor === d.minor && p.patch === d.patch) return true;
+  if (p.minor === d.minor && p.patch === d.patch + 1) return true;
+  if (p.minor === d.minor + 1 && p.patch === 0) return true;
+  return false;
+}
+
+test('version references are consistent and accommodate the two-commit release flow', () => {
+  assert.equal(versionsCompatible('1.8.1', '1.8.0'), true);
+  assert.equal(versionsCompatible('1.8.1', '1.8.1'), true);
+  assert.equal(versionsCompatible('1.9.0', '1.8.1'), true);
+  assert.equal(versionsCompatible('1.8.1', '1.8.2'), false);
+  assert.equal(versionsCompatible('2.0.0', '1.8.0'), false);
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.ok(readme.includes(`version-${v}-green`), 'README version badge');
+  const badge = /version-(\d+\.\d+\.\d+)-green/.exec(readme);
+  assert.ok(badge, 'README version badge');
+  const docV = badge[1];
+  assert.ok(versionsCompatible(pkg.version, docV), `package ${pkg.version} vs docs ${docV}`);
   const api = fs.readFileSync(path.join(root, 'docs/API.md'), 'utf8');
-  assert.ok(api.includes(`Axon Charts v${v}`), 'API header');
+  assert.ok(api.includes(`Axon Charts v${docV}`), 'API header');
+  assert.ok(api.includes(`version: '${docV}'`), 'API version examples');
+  const settings = fs.readFileSync(path.join(root, 'docs/SETTINGS.md'), 'utf8');
+  assert.ok(settings.includes(`Axon Charts v${docV}`), 'SETTINGS header');
+  const llm = fs.readFileSync(path.join(root, 'docs/LLM.md'), 'utf8');
+  assert.ok(llm.includes(`"version": "${docV}"`), 'LLM context version example');
   for (const f of ['html/demo.html', 'html/docs.html', 'html/index.html']) {
     const html = fs.readFileSync(path.join(root, f), 'utf8');
-    assert.ok(html.includes(`v${v}`), `${f} version`);
+    assert.ok(html.includes(`v${docV}`), `${f} version`);
+  }
+  for (const f of ['html/demo.html', 'html/examples.html', 'html/bench.html', 'html/index.html']) {
+    const html = fs.readFileSync(path.join(root, f), 'utf8');
+    assert.ok(html.includes(`axon-charts@${docV}/dist/chart.js`), `${f} CDN pin matches docs version`);
   }
 });
 

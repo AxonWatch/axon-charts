@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHarness, createChart, makeBars, mouseDown, mouseMove, mouseUp, keyDown, emitWindow, yForPrice, xForTime, clearOps, ops } from './helpers/harness.mjs';
+import { installHarness, createChart, makeBars, mouseDown, mouseMove, mouseUp, keyDown, emitWindow, emitEl, yForPrice, xForTime, clearOps, ops } from './helpers/harness.mjs';
 
 installHarness();
 const bars = makeBars(300);
@@ -183,4 +183,62 @@ test('locked drawings are inert; markPrice drives PnL; pillAlign works', () => {
   const longPill = ops.find(o => o.op === 'fillText' && String(o.args[0]).startsWith('LONG'));
   assert.ok(longPill && longPill.args[1] < 200);
   chart.destroy();
+});
+
+
+function touchStart(c, touches) { emitEl(c.mainCanvas, 'touchstart', { touches }); }
+function touchMove(c, touches) { emitEl(c.mainCanvas, 'touchmove', { touches }); }
+function touchEnd(c, touches = []) { emitEl(c.mainCanvas, 'touchend', { touches }); }
+function touchCancel(c) { emitEl(c.mainCanvas, 'touchcancel', {}); }
+
+test('touch drawing lifecycle: drag, touchcancel, second finger and pan fallback', () => {
+  // Single-finger drag within the 18px finger tolerance (outside mouse tolerance)
+  {
+    const { c, events } = setup();
+    const p = addOrder(c);
+    const x = xForTime(c, bars[80].time, bars), y = yForPrice(c, p);
+    touchStart(c, [{ clientX: x + 12, clientY: y + 8 }]);
+    touchMove(c, [{ clientX: x + 12, clientY: y - 4 }]);
+    touchEnd(c);
+    assert.equal(shape(events), 'start,move,end');
+    assert.notEqual(c.getDrawings()[0].price, p);
+    c.destroy();
+  }
+  // touchcancel reverts and emits one terminal cancel
+  {
+    const { c, events } = setup();
+    const p = addOrder(c);
+    const x = xForTime(c, bars[80].time, bars), y = yForPrice(c, p);
+    touchStart(c, [{ clientX: x, clientY: y }]);
+    touchMove(c, [{ clientX: x, clientY: y - 4 }]);
+    touchCancel(c);
+    assert.equal(shape(events), 'start,move,cancel');
+    assert.equal(c.getDrawings()[0].price, p);
+    c.destroy();
+  }
+  // Second finger escalates to pinch and cancels the active drag
+  {
+    const { c, events } = setup();
+    const p = addOrder(c);
+    const x = xForTime(c, bars[80].time, bars), y = yForPrice(c, p);
+    touchStart(c, [{ clientX: x, clientY: y }]);
+    touchMove(c, [{ clientX: x, clientY: y - 4 }]);
+    touchStart(c, [{ clientX: x, clientY: y - 4 }, { clientX: x + 200, clientY: y }]);
+    touchEnd(c);
+    assert.equal(shape(events), 'start,move,cancel');
+    assert.equal(c.getDrawings()[0].price, p);
+    c.destroy();
+  }
+  // Touch away from drawings pans the chart
+  {
+    const { c, events } = setup();
+    addOrder(c);
+    const before = c.state.offsetX;
+    touchStart(c, [{ clientX: 300, clientY: 60 }]);
+    touchMove(c, [{ clientX: 200, clientY: 60 }]);
+    touchEnd(c);
+    assert.notEqual(c.state.offsetX, before);
+    assert.equal(events.length, 0);
+    c.destroy();
+  }
 });

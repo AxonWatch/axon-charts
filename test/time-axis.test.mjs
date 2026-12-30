@@ -169,6 +169,15 @@ test('timeframe × timezone matrix renders vertical grid and labels consistently
 });
 
 
+function captureVerticalGridSegmentsFiltered(chart) {
+  const bgId = chart.bgCtx.__id;
+  const xs = [];
+  for (let i = 0; i < ops.length - 1; i++) {
+    const a = ops[i], b = ops[i + 1];
+    if (a.ctx === bgId && a.op === 'moveTo' && b.op === 'lineTo' && a.args[1] === 0 && Math.abs(a.args[0] - b.args[0]) < 0.01 && b.args[1] >= 200) xs.push(a.args[0]);
+  }
+  return xs;
+}
 function captureVerticalSegments(chart) {
   const bgId = chart.bgCtx.__id;
   const segs = [];
@@ -238,5 +247,80 @@ test('vertical grid appears once across main chart and all active sub-panes', ()
     if (a.op === 'moveTo' && b.op === 'lineTo' && Math.abs(a.args[1] - b.args[1]) < 0.01 && Math.abs(a.args[0]) < 0.5 && a.args[1] > chartBottom) paneHorz.push(a.args[1]);
   }
   assert.ok(paneHorz.length > 0, 'horizontal indicator grids remain');
+  chart.destroy();
+});
+
+
+test('real calendar-month datasets (variable month lengths, leap year) render month boundaries', () => {
+  // 24 calendar months starting Jan 2024 (includes leap Feb 2024)
+  const monthly = [];
+  for (let i = 0; i < 24; i++) {
+    const y = 2024 + Math.floor(i / 12);
+    const m = i % 12;
+    const open = 100 + i;
+    monthly.push({ time: Date.UTC(y, m, 1), open, high: open + 1, low: open - 1, close: open + 0.5, volume: 10 });
+  }
+  for (const tz of ['UTC', 'America/New_York', 'Asia/Kolkata']) {
+    const chart = createChart({ timeScale: { timezone: tz } }, monthly);
+    chart.timeScale().setVisibleRange(monthly[0].time, monthly[5].time);
+    clearOps(); chart.render();
+    const lines = captureVerticalGridSegmentsFiltered(chart);
+    assert.ok(lines.length > 0, `calendar-month boundaries expected for ${tz}`);
+    // Verify grid boundary timestamps correspond to local month starts using
+    // the robust median interval the renderer uses for irregular bars.
+    const deltas = [];
+    for (let i = 1; i < monthly.length; i++) deltas.push(monthly[i].time - monthly[i - 1].time);
+    deltas.sort((a, b) => a - b);
+    const interval = deltas[Math.floor(deltas.length / 2)];
+    const s = chart.state;
+    const tsList = lines.map(x => monthly[0].time + ((x - s.offsetX - s.barWidth / 2) / s.barWidth) * interval);
+    for (const t of tsList) {
+      const p = wallParts(t, tz);
+      assert.equal(p.day, 1, `${tz} month boundary day at ${new Date(t).toISOString()}`);
+      assert.equal(p.hour, 0); assert.equal(p.minute, 0);
+    }
+    const hasFeb2024 = tsList.some(t => { const p = wallParts(t, tz); return p.year === 2024 && p.month === 2 && p.day === 1; });
+    assert.ok(hasFeb2024, `${tz} leap-year Feb 1 boundary present`);
+    chart.destroy();
+  }
+});
+
+test('leap day, missing trading days, irregular gaps and multiple zoom levels keep valid calendar ticks', () => {
+  // Leap day 2024 daily bars around it
+  const leapBars = makeBars(10, { interval: 86400000, start: Date.UTC(2024, 1, 24) }); // Feb 24 .. Mar 4
+  for (const tz of ['UTC', 'Europe/Athens']) {
+    const chart = createChart({ timeScale: { timezone: tz } }, leapBars);
+    chart.timeScale().setVisibleRange(leapBars[0].time, leapBars[leapBars.length - 1].time);
+    clearOps(); chart.render();
+    const lines = captureVerticalGridSegmentsFiltered(chart);
+    assert.ok(lines.length >= 5, 'daily boundaries around leap day');
+    const s = chart.state;
+    const tsList = lines.map(x => leapBars[0].time + ((x - s.offsetX - s.barWidth / 2) / s.barWidth) * 86400000);
+    const hasLeapDay = tsList.some(t => { const p = wallParts(t, tz); return p.year === 2024 && p.month === 2 && p.day === 29; });
+    assert.ok(hasLeapDay, `${tz} includes Feb 29 2024 boundary`);
+    chart.destroy();
+  }
+  // Weekday-only daily data (missing trading days / irregular intervals)
+  const weekdays = [];
+  for (let d = 1; d <= 60; d++) {
+    const t = Date.UTC(2026, 0, d);
+    const dow = new Date(t).getUTCDay();
+    if (dow !== 0 && dow !== 6) weekdays.push({ time: t, open: 100 + d, high: 101 + d, low: 99 + d, close: 100.5 + d, volume: 10 });
+  }
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, weekdays);
+  clearOps(); chart.render();
+  assert.ok(captureVerticalGridSegmentsFiltered(chart).length > 0);
+  assert.ok(captureTimeLabelTexts(chart).length > 0);
+  // Multiple zoom levels + explicit rendered month/day labels
+  for (const spacing of [4, 12, 40]) {
+    clearOps();
+    chart.timeScale().setBarSpacing(spacing);
+    chart.scrollToLatest();
+    clearOps(); chart.render();
+    assert.ok(captureVerticalGridSegmentsFiltered(chart).length > 0, 'zoom ' + spacing + ' grid');
+    const labels = captureTimeLabelTexts(chart);
+    assert.ok(labels.length > 0, 'zoom ' + spacing + ' labels');
+    assert.ok(labels.some(s => /Jan|Feb|[A-Z][a-z]{2}|2026/.test(s)), 'explicit date labels: ' + JSON.stringify(labels.slice(0, 3)));
+  }
   chart.destroy();
 });
