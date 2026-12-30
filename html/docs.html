@@ -917,7 +917,7 @@
         <h2>Bundled Size</h2>
         <ul>
           <li><strong>Minified + IIFE:</strong> ~184 KB / 180 KB ESM</li>
-          <li><strong>Gzipped:</strong> ~46.2 KB</li>
+          <li><strong>Gzipped:</strong> ~50.1 KB</li>
         </ul>
       </section>
 
@@ -975,7 +975,7 @@ console.log(ctx.priceRange);</code></pre>
       <section id="settings-overview" class="doc-section">
         <div class="breadcrumb">Documentation / Configuration</div>
         <h1>Settings Overview</h1>
-        <p class="subtitle">164 configuration options across 25 categories</p>
+        <p class="subtitle">167 configuration options across 26 categories</p>
         <a href="demo.html" target="_blank" class="try-it-button">
           <i data-lucide="flask-conical"></i> Try It Live
         </a>
@@ -1627,6 +1627,14 @@ window.__AXON_CHARTS__.charts['Bitcoin-1m'].setOptions({
             <td>Append a completed bar</td>
           </tr>
           <tr>
+            <td><code>updateLastBar(bar)</code></td>
+            <td>Update live candle; appends on timestamp change and fires <code>onCandleClose</code></td>
+          </tr>
+          <tr>
+            <td><code>replaceDrawing(id, drawing)</code></td>
+            <td>Replace a drawing wholesale (no merge, silent — used for drag revert and snapshot restore)</td>
+          </tr>
+          <tr>
             <td><code>prependData(bars)</code></td>
             <td>Insert historical bars at front (no viewport shift)</td>
           </tr>
@@ -1763,6 +1771,19 @@ chart.updateLastBarFast(currentCandle);
   console.log(locked ? 'Exploring history' : 'Watching live');
 });</code></pre>
 
+        <h2>Drawing Change</h2>
+        <p>Interactive drawing lifecycle (mouse and touch drags, Delete/Backspace removal). Programmatic <code>addDrawing</code>/<code>updateDrawing</code>/<code>replaceDrawing</code>/<code>removeDrawing</code>/<code>loadState</code> never emit it. Every <code>start</code> is followed by exactly one terminal phase (<code>end</code> or <code>cancel</code>); <code>delete</code> is standalone; <code>destroy()</code> is silent.</p>
+        <pre><code>chart.onDrawingChange = (e) => {
+  // e.phase: 'start' | 'move' | 'end' | 'cancel' | 'delete'
+  // e.drawing: JSON-safe snapshot of current state ('cancel' = restored state)
+  // e.before: snapshot at drag start / delete target; e.after: alias of drawing (null for delete)
+  // e.handle: 'p1' | 'p2' | 'body' | null; e.source: 'user'
+  if (e.phase === 'end' && !isValidPrice(e.drawing.price)) return false; // revert + cancel
+  if (e.phase === 'delete' && isLiveOrder(e.drawing)) return false;      // keep the drawing
+  if (e.phase === 'end') persistOrderLine(e.drawing);
+};</code></pre>
+        <p>Vetoes: <code>start</code> refuses the drag; <code>move</code> discards that move; <code>end</code> reverts; <code>delete</code> keeps the drawing selected. A click without movement emits <code>start,cancel</code> (no <code>end</code>); net-zero drags cancel. <code>hline</code>/<code>order</code> drag price-only, <code>vline</code> time-only, anchored drawings both axes; <code>data.locked</code> makes a drawing fully inert.</p>
+
         <h2>Event Reference</h2>
         <table>
           <tr>
@@ -1789,6 +1810,21 @@ chart.updateLastBarFast(currentCandle);
             <td><code>onScrollLockChange</code></td>
             <td><code>locked: boolean</code></td>
             <td>Auto-scroll state changed</td>
+          </tr>
+          <tr>
+            <td><code>onDataUpdate</code></td>
+            <td><code>bars: Bar[]</code></td>
+            <td>Accepted data update (append/update/prepend; not setData)</td>
+          </tr>
+          <tr>
+            <td><code>onCandleClose</code></td>
+            <td><code>closedBar: Bar</code></td>
+            <td>Valid candle rollover (standard/fast, including at maxBars capacity)</td>
+          </tr>
+          <tr>
+            <td><code>onDrawingChange</code></td>
+            <td><code>{ phase, drawing, before, after, handle, source }</code></td>
+            <td>Interactive drawing edit lifecycle (start/move/end/cancel/delete); return <code>false</code> to veto</td>
           </tr>
         </table>
       </section>
@@ -1922,8 +1958,19 @@ chart.updateLastBarFast(currentCandle);
   };
   context?: {
     exposeData?: boolean;          // default: false (metadata only)
+    derived?: boolean;             // default: false (derived analytics; requires exposeData !== false)
     discoverable?: boolean;        // default: true (visible to AI agents)
     id?: string;                   // default: auto-generated opaque token (ax-xxxxxx)
+  };
+  drawing?: {
+    magnet?: boolean;              // default: false
+    pillAlign?: 'left' | 'right';  // default: 'right'
+  };
+  subPane?: {
+    maxTotalHeightPercent?: number; // default: 0.45
+  };
+  attribution?: {
+    show?: boolean;                // default: true
   };
   // === Callbacks ===
   onVisibleRangeChange?: VisibleRangeChangeCallback;
@@ -1932,6 +1979,7 @@ chart.updateLastBarFast(currentCandle);
   onScrollLockChange?: ScrollLockChangeCallback;
   onDataUpdate?: ((bars: Bar[]) => void) | null;
   onCandleClose?: (closedBar: Bar) => void;   // fires once per candle close
+  onDrawingChange?: (event: DrawingChangeEvent) => boolean | void; // interactive drawing edits
 
   devicePixelRatio?: number;      // default: window.devicePixelRatio (init only)
 }</code></pre>
@@ -1944,6 +1992,7 @@ chart.updateLastBarFast(currentCandle);
   | { type: 'zoomIn'; factor?: number }
   | { type: 'zoomOut'; factor?: number }
   | { type: 'fitContent' }
+  | { type: 'viewLatest' }
   | { type: 'setPriceScale'; mode: 'linear' | 'logarithmic' | 'percentage' }
   | { type: 'setCrosshair'; mode: 'normal' | 'magnet' | 'none' }
   | { type: 'setSubPane'; id: string; show: boolean }
@@ -1989,11 +2038,15 @@ interface DrawingData {
   textColor?: string;
   maxWidth?: number;           // Wrap width (pixels)
   showAnchorDot?: boolean;     // Default true
-  showPrice?: boolean;         // Label: show formatted price
+  showPrice?: boolean;         // Label: show formatted price; hline: append price to pill
+  label?: string;              // Level-pill text override (hline pill opt-in; position/order override)
+  pillAlign?: 'left' | 'right'; // Per-drawing level-pill placement (overrides chart drawing.pillAlign)
+  locked?: boolean;            // Host lock: drawing is non-interactive (no hover/drag/select/delete)
+  markPrice?: number;          // Position: mark/current price for PnL pill (refresh via updateDrawing)
   [key: string]: unknown;      // Custom types
 }</code></pre>
 
-        <p>Built-in types are registered at module load. Custom types can be registered via <code>chart.registerDrawingType(type, renderer)</code> — the renderer must implement the <code>DrawingRenderer</code> interface (a <code>render(ctx, chart, drawing)</code> method). The <code>resolveAnchor()</code> helper is exported for reuse in custom renderers.</p>
+        <p>Built-in types: arrow_up, arrow_down, label, hline, vline, position, position_closed, order, trendline, box, fib_retracement, measure, text, highlighter. Trading drawings render auto-measured level pills (right-aligned by default; <code>drawing.pillAlign</code> / <code>data.pillAlign</code> set left alignment; pills lane-stack and never truncate). Custom types can be registered via <code>chart.registerDrawingType(type, renderer)</code> — the renderer implements <code>DrawingRenderer</code> (<code>render(ctx, chart, drawing)</code>, optional <code>hitTest</code>, <code>getHandles</code>, <code>getPills</code>, <code>getDragAxes</code>). <code>resolveAnchor()</code> is exported for reuse.</p>
 
         <h2>ChartContext (LLM Output)</h2>
         <p>The structured object returned by <code>getContext()</code>.</p>
@@ -2041,7 +2094,7 @@ interface DrawingData {
           <tr>
             <td>Minified bundle</td>
             <td>&lt;50 KB gzipped</td>
-            <td><strong>46.2 KB gzipped</strong> ✓</td>
+            <td><strong>50.1 KB gzipped</strong> ✓</td>
           </tr>
           <tr>
             <td>First render (500 bars)</td>
@@ -2107,7 +2160,7 @@ interface DrawingData {
         <h2>Bundle Size</h2>
         <ul>
           <li><strong>Minified + IIFE:</strong> ~184 KB / 180 KB ESM</li>
-          <li><strong>Gzipped:</strong> ~46.2 KB</li>
+          <li><strong>Gzipped:</strong> ~50.1 KB</li>
           <li><strong>Zero external dependencies</strong></li>
         </ul>
             </section>

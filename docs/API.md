@@ -88,10 +88,12 @@ chart.render(): void
 ```
 Manually triggers a full re-render: recalculates sub-pane geometry, updates price scale, re-renders buffer, redraws background, composites viewport, draws crosshair.
 
+**Sub-pane geometry & vertical grid (v1.8.1):** the shared layout stack's effective heights (budget-adjusted by `subPane.maxTotalHeightPercent`) are authoritative for rendering — panes receive the effective top/height, render inside a clip rect matching their allocation, and crosshair labels/hit-testing/context use the same stack. Custom panes may accept the optional 4th `render(..., effectiveHeight)` / 7th `renderAxisLabel(..., effectiveHeight)` argument. Vertical time-grid lines are rendered once by the main chart across the full usable height (including all active panes); horizontal value grids remain per-pane. `grid.show`/`grid.vertLines.show` control vertical grid lines independently from `timeScale.visible`, which controls only the time-axis labels.
+
 ```typescript
 chart.getData(): Bar[]
 ```
-Returns a shallow copy of all bars in the data manager. (Not a live reference — mutations don't affect the chart.)
+Returns a shallow copy of the bars array. The bar objects themselves are shared with the data manager — treat them as read-only (use `saveState()`/JSON clone for isolated deep copies).
 
 ```typescript
 chart.getBar(index: number): Bar | undefined
@@ -258,12 +260,12 @@ Export the current chart view as a PNG Blob. Same layer merge as `toDataURL()`.
 ```typescript
 chart.saveState(): ChartState
 ```
-Returns a serializable object with current options, data, reference price, price scale mode, reverse state, viewport settings (offsetX, barWidth, priceScale, priceOffset), **drawings** (trendlines, boxes, positions, etc.), and **overlays** (SMA, EMA, BB, etc. as `{ id, type, options }` snapshots). JSON-safe — pass to `JSON.stringify()` for storage.
+Returns a serializable object with current options, data, reference price, price scale mode, reverse state, viewport settings (offsetX, barWidth, priceScale, priceOffset), **drawings** (trendlines, boxes, positions, etc.), and **overlays** (SMA, EMA, BB, etc. as `{ id, type, options }` snapshots). JSON-safe — pass to `JSON.stringify()` for storage. `data` and `drawings` are deep-cloned (including nested drawing `data`), so the snapshot is fully isolated from later live edits; mutating the returned snapshot cannot affect the chart.
 
 ```typescript
 chart.loadState(state: ChartState): void
 ```
-Restores options, data, drawings, overlays, and viewport from a previously saved state. Accepts snapshots from any 1.x schema version — older 1.0.0 snapshots (without drawings/overlays) load fine, with empty arrays substituted. Calls `migrateSnapshot()` internally, then `setOptions()` → `setData()` → restores drawings → restores overlays → restores viewport → `render()`.
+Restores options, data, drawings, overlays, and viewport from a previously saved state. Accepts snapshots from any 1.x schema version — older 1.0.0 snapshots (without drawings/overlays) load fine, with empty arrays substituted. Calls `migrateSnapshot()` internally (which deep-clones the input snapshot, isolating the chart from later mutation of the caller's object), then `setOptions()` → `setData()` → restores drawings → restores overlays → restores viewport → `render()`.
 
 ```typescript
 chart.resetState(opts?: { drawings?: boolean; overlays?: boolean }): void
@@ -415,7 +417,7 @@ Renders a trading position with live unrealized PnL. Designed for external tradi
    - `SL <price>` pill at the SL line (when set)
    - `TP <price>` pill at the TP line (when set)
 
-**PnL is live.** `renderDrawings()` runs on every frame, including the high-frequency `updateLastBarFast()` path, so the PnL label updates with each tick using `lastBar.close` as the current price.
+**PnL is live.** `renderDrawings()` runs on every frame, including the high-frequency `updateLastBarFast()` path, so the PnL label updates with each tick using `lastBar.close` as the current price (or `data.markPrice` when supplied by the host).
 
 **Example — marking a long position:**
 
@@ -996,14 +998,14 @@ Notes:
 ```typescript
 chart.onDataUpdate?: ((bars: Bar[]) => void) | null
 ```
-Callback fired on every data mutation: `appendBar()`, `updateLastBar()`, and `updateLastBarFast()`. Receives the bar(s) that were updated. Designed for plugin/indicator re-evaluation.
+Callback fired on accepted data updates: `appendBar()`, `prependData()`, `updateLastBar()`, and `updateLastBarFast()` (including the first live bar inserted into an empty dataset). Receives the bar(s) that were updated. `setData()` is a full replacement and does not emit. Designed for plugin/indicator re-evaluation.
 
 ```typescript
 chart.onCandleClose?: (closedBar: Bar) => void
 ```
 Callback fired **once per actual candle close** — when an incoming bar's timestamp differs from the last bar's timestamp, causing a new bar to be appended. Receives the finalized closed bar (its O/H/L/C/volume are the final values for that period).
 
-Only triggered by `updateLastBar()` and `updateLastBarFast()`. Does NOT fire from `setData()`, `appendBar()`, or `prependData()` (those are bulk loads, not live closes). Useful for persisting finalized candles, triggering downstream analytics, or snapshotting chart state at period boundaries.
+Only triggered by `updateLastBar()` and `updateLastBarFast()` — including at `data.maxBars` capacity when the append evicts the oldest bar. Does NOT fire from `setData()`, `appendBar()`, or `prependData()` (those are bulk loads, not live closes). Useful for persisting finalized candles, triggering downstream analytics, or snapshotting chart state at period boundaries.
 
 ```typescript
 chart.onCandleClose = (closedBar) => {

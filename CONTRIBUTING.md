@@ -28,7 +28,7 @@ The repository HTML files keep their pinned production CDN references; only the 
 ```
 src/              -- Source code (index.ts, core, ui, series, subpanes, utils, api)
 docs/             -- Public documentation
-  SETTINGS.md     -- Options reference (164 options)
+  SETTINGS.md     -- Options reference (167 options)
   API.md          -- API surface reference
   LLM.md          -- LLM integration guide
   STREAMING.md    -- Streaming patterns
@@ -51,20 +51,16 @@ html/             -- GitHub Pages hosted files (demos, examples, docs viewer)
 - New options must have validation in `src/utils/validation.ts`
 - New public API additions must be declared in the `IChart` interface in `src/types/index.ts`
 
-## Testing
-
-- Manual testing via `html/demo.html`
-- For streaming: use the Tick Stream button (20 ticks/sec sim)
-- Test edge cases: empty data, single bar, rapid appends, window resize
-- Verify TypeScript: `npx tsc --noEmit`
-
 ## Documentation
 
 All public-facing documentation lives in `docs/`. 
 When adding a new feature, update the relevant docs file:
 - New option -> `docs/SETTINGS.md`
-- New public method -> `docs/api/README.md`
+- New public method -> `docs/API.md`
 - New LLM-facing capability -> `docs/LLM.md`
+- Streaming/live-ingestion behavior -> `docs/STREAMING.md`
+
+Manual checks still help: use `npm run dev:serve` -> demo (Tick Stream button / 20 ticks per sec simulation, edge cases: empty data, single bar, rapid appends, resize).
 
 ## License
 

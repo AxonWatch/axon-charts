@@ -43,7 +43,7 @@ Complete configuration reference for all chart options. All options are optional
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `show` | `boolean` | `true` | Show/hide all grid lines. |
-| `vertLines.show` | `boolean` | `true` | Show vertical grid lines (time-aligned). |
+| `vertLines.show` | `boolean` | `true` | Show vertical grid lines across main chart and all indicator panes. Controlled independently of `timeScale.visible`. |
 | `vertLines.color` | `string` | `'#2a2a2a'` | Vertical grid line color. |
 | `vertLines.width` | `number` | `1` | Vertical grid line width in pixels. |
 | `horzLines.show` | `boolean` | `true` | Show horizontal grid lines (price-aligned). |
@@ -89,7 +89,7 @@ Complete configuration reference for all chart options. All options are optional
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `visible` | `boolean` | `true` | Show/hide the time axis row. |
+| `visible` | `boolean` | `true` | Show/hide time-axis labels. Vertical grid visibility is controlled by `grid` options independently. |
 | `timeVisible` | `boolean` | `true` | Show time labels on axis (vs date-only). |
 | `secondsVisible` | `boolean` | `false` | Include seconds in time labels. |
 | `showFullDate` | `boolean` | `true` | Crosshair: show full date string in tooltip. |
@@ -368,6 +368,6 @@ Complete configuration reference for all chart options. All options are optional
 
 ---
 
-**Total: 164 options across 25 categories + 1 init-only setting.**
+**Total: 167 options across 26 categories + 1 init-only setting.**
 
-*Count = settable fields documented in the tables above (all 14 types/series/scales categories + 12 indicator sub-panes + context). `devicePixelRatio` is init-only. Per-section headers list each section's option count.*
+*Count = settable fields documented in the tables above across all 26 option categories (layout/types/series/scales/interaction/drawing tools + 12 indicator sub-panes + context). `devicePixelRatio` is init-only. Per-section headers list each section's option count.*

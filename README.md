@@ -6,16 +6,16 @@
   <img src="html/assets/images/axon_charts.png" alt="Axon Charts" width="600">
 </p>
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.8.0-green.svg)](package.json) [![Bundle Size](https://img.shields.io/badge/bundle%20size-49.6%20KB-brightgreen.svg)](dist/chart.js)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.8.0-green.svg)](package.json) [![Bundle Size](https://img.shields.io/badge/bundle%20size-50.1%20KB-brightgreen.svg)](dist/chart.js)
 
 ## Overview
 
 Axon Charts is a minimal-dependency candlestick charting library for modern web applications and AI agents. Built with a focus on:
 
-- **Performance** -- ~4ms first render, ~0.002ms tick updates, 46.2KB gzipped
+- **Performance** -- ~4ms first render, ~0.002ms tick updates, 50.1KB gzipped
 - **AI-First** -- Native LLM integration with structured context export and opt-in derived metrics
-- **Lightweight** -- Only 46.2KB gzipped (zero external dependencies)
-- **Customizable** -- 164 configuration options across 25 categories
+- **Lightweight** -- Only 50.1KB gzipped (zero external dependencies)
+- **Customizable** -- 167 configuration options across 26 categories
 - **Type-Safe** -- Full TypeScript support with zero tsc errors
 
 ## Features
@@ -63,7 +63,7 @@ Axon Charts is a minimal-dependency candlestick charting library for modern web 
 - AI agent discovery via `window.__AXON_CHARTS__` global registry
 - Multi-chart support with per-chart IDs (`data-axon-charts-id`)
 - Stealth mode (`context.discoverable: false`) to hide from agents
-- Typed command execution (`execute()` with 9 command types)
+- Typed command execution (`execute()` with 10 command types)
 - Event callbacks (`onCrosshairMove`, `onBarClick`, `onVisibleRangeChange`, `onDataUpdate`)
 - Screenshot capture (`toDataURL`, `toBlob`)
 - State serialization (`saveState`, `loadState`)
@@ -71,7 +71,7 @@ Axon Charts is a minimal-dependency candlestick charting library for modern web 
 
 ### Developer Experience
 - 3 component APIs (priceScale, timeScale, crosshair)
-- Comprehensive configuration system (164 options across 25 categories)
+- Comprehensive configuration system (167 options across 26 categories)
 - Runtime option updates with validation
 - Zero external dependencies
 
@@ -131,11 +131,11 @@ chart.setData(data);
 ## Try It Live
 
 - **Live Examples:** [html/examples.html](html/examples.html) -- 11 chart configurations running live
-- **Interactive Demo:** [html/demo.html](html/demo.html) -- explore all 94 settings in real-time
+- **Interactive Demo:** [html/demo.html](html/demo.html) -- explore all 92 settings in real-time
 
 ## Documentation
 
-Full documentation in the [docs/](docs/INDEX.md) folder:
+Full documentation in the [docs/](docs/API.md) folder:
 
 | Document | Covers |
 |----------|--------|
@@ -256,8 +256,19 @@ interface Bar {
 | Crosshair draw | ~0.02ms |
 | Large dataset render (5000 bars) | ~1.4ms |
 | Series type render (500 bars) | ~0.3ms |
-| Bundle (gzipped) | 46.2KB |
+| Bundle (gzipped) | 50.1KB |
 | Memory (5000 bars) | <0.1MB |
+
+## Development
+
+- `npm run build` -- build browser, ESM, CommonJS bundles and TypeScript declarations
+- `npm run dev:serve` -- serve the HTML demos locally against your local `dist/` build (production CDN pins remain untouched)
+- `npm test` -- Node-based regression suite (builds when `dist/` is stale)
+- `npm run test:browser` -- real-browser smoke tests (system Chrome/Chromium via CDP)
+- `npm run typecheck` -- TypeScript strict check
+- `npm pack --dry-run` -- inspect published package contents
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Browser Support
 
@@ -278,7 +289,7 @@ Apache-2.0 -- See [LICENSE](LICENSE) file for details.
 
 - **Live Examples:** [html/examples.html](html/examples.html)
 - **Interactive Demo:** [html/demo.html](html/demo.html)
-- **Documentation:** [docs/INDEX.md](docs/INDEX.md)
+- **Documentation:** [docs/API.md](docs/API.md)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 

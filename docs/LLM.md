@@ -213,7 +213,7 @@ Enable `context: { exposeData: true, derived: true }` and `getContext()` adds a 
 ### getData() / getBars() — Full Data Access
 
 ```typescript
-const allData = chart.getData();        // Entire dataset (copy)
+const allData = chart.getData();        // Entire dataset (shallow array copy; treat bars read-only)
 const last100 = chart.getBars(0, 100);  // Bars 0-99
 const range = chart.getBarsInRange(     // Bars between timestamps
   1704067200000, 1704153600000
@@ -416,7 +416,7 @@ chart.onDataUpdate = (bars) => {
   console.log(`Received ${bars.length} bar(s)`);
 };
 
-// Candle closed — finalized bar (new candle just opened)
+// Candle closed — finalized bar (new candle just opened; also fires at maxBars capacity)
 chart.onCandleClose = (closedBar) => {
   console.log(`Closed: O=${closedBar.open} H=${closedBar.high} L=${closedBar.low} C=${closedBar.close}`);
 };
@@ -629,7 +629,7 @@ REACT:
                                    standalone; destroy() is silent. Payloads are JSON-safe clones
                                    with {phase, drawing, before, after, handle, source:'user'}. 
   chart.onDataUpdate = fn        → fires on data mutation
-  chart.onCandleClose = fn       → fires once per candle close
+  chart.onCandleClose = fn       → fires once per valid candle rollover (standard + fast, incl. maxBars capacity)
 
 EXPORT:
   chart.toDataURL()           → base64 PNG screenshot

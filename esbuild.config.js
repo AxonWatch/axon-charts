@@ -19,7 +19,7 @@ const baseOptions = {
     js: [
       `// Axon Charts v${version}`,
       '// Licensed under Apache-2.0',
-      '// https://github.com/axon-charts/axon-charts'
+      '// https://github.com/AxonWatch/axon-charts'
     ].join('\n')
   },
   define: {
@@ -64,5 +64,5 @@ if (isWatch) {
   for (const opts of builds) {
     await esbuild.build(opts);
   }
-  console.log('Build complete: dist/chart.js, dist/chart.esm.js');
+  console.log('Build complete: dist/chart.js, dist/chart.esm.js, dist/chart.cjs');
 }
