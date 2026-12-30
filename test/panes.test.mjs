@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHarness, createChart, makeBars } from './helpers/harness.mjs';
+import { installHarness, createChart, makeBars, clearOps, ops } from './helpers/harness.mjs';
 
 installHarness();
 
@@ -23,5 +23,57 @@ test('all sub-panes render with the shared layout stack', () => {
   assert.equal(layout.length, 1);
   assert.equal(layout[0].pane.id, 'volume');
   assert.ok(layout[0].height > 0);
+  chart.destroy();
+});
+
+
+test('rendered sub-pane clips use budget-adjusted effective geometry', () => {
+  const chart = createChart({ subPane: { maxTotalHeightPercent: 0.45 } }, makeBars(300));
+  chart.setOptions({ volume: { show: true }, rsi: { show: true }, macd: { show: true }, stochastic: { show: true } });
+  const layout = chart._subPaneLayout;
+  assert.equal(layout.length, 4);
+  clearOps();
+  chart.render();
+  const bgId = chart.bgCtx.__id;
+  const clips = ops.filter(o => o.ctx === bgId && o.op === 'rect' && o.args[0] === 0 && o.args[2] === chart.state.w && o.args[3] < chart.state.h);
+  assert.equal(clips.length, layout.length);
+  for (let i = 0; i < layout.length; i++) {
+    assert.ok(Math.abs(clips[i].args[1] - (chart.state.chartBottom + layout[i].top)) < 0.01);
+    assert.ok(Math.abs(clips[i].args[3] - layout[i].height) < 0.51);
+  }
+  const usable = chart.state.h - chart.state.topMargin - chart.state.bottomMargin;
+  const total = layout.reduce((s, l) => s + l.height, 0);
+  assert.ok(total <= 0.45 * usable + 0.01);
+  assert.ok((chart.state.chartBottom - chart.state.topMargin) / usable >= 0.55);
+  // Content drawn by panes stays inside its allocated stack (never below chartBottom + total)
+  const paneBottom = chart.state.chartBottom + total;
+  const paneFills = ops.filter(o => o.ctx === bgId && o.op === 'fillRect' && o.args[1] >= chart.state.chartBottom - 0.01 && o.args[3] >= 1 && o.args[2] < chart.state.w);
+  for (const f of paneFills) {
+    assert.ok(f.args[1] + f.args[3] <= paneBottom + 1.5, `pane content overflow: y=${f.args[1]} h=${f.args[3]} limit=${paneBottom}`);
+  }
+  chart.destroy();
+});
+
+test('small containers with many panes render without invalid geometry', () => {
+  const chart = createChart({ subPane: { maxTotalHeightPercent: 0.8 } }, makeBars(60), { w: 300, h: 120 });
+  assert.doesNotThrow(() => {
+    chart.setOptions({ volume: { show: true }, rsi: { show: true }, macd: { show: true }, stochastic: { show: true }, williamsR: { show: true } });
+    chart.render();
+  });
+  for (const layout of chart._subPaneLayout) {
+    assert.ok(layout.height >= 0);
+    assert.ok(layout.top >= 0);
+  }
+  chart.destroy();
+});
+
+test('agent context reports effective pane geometry matching rendered layout', () => {
+  const chart = createChart({ context: { exposeData: true } }, makeBars(200));
+  chart.setOptions({ volume: { show: true }, rsi: { show: true }, macd: { show: true }, stochastic: { show: true } });
+  const ctx = chart.getContext();
+  for (const layout of chart._subPaneLayout) {
+    const reported = ctx.subPanes[layout.pane.id].effectiveHeightPercent;
+    assert.ok(Math.abs(reported - layout.height / chart.state.h) < 1e-9);
+  }
   chart.destroy();
 });

@@ -38,8 +38,12 @@ export interface SubPane {
    * @param ctx - Background canvas context
    * @param chart - Chart instance
    * @param subPaneTop - Y position where this pane starts
+   * @param effectiveHeight - Budget-adjusted height allocated by the shared
+   *   layout engine (`getSubPaneStack`). When provided it MUST be used for
+   *   rendering instead of recomputing the configured height; optional for
+   *   backwards compatibility with existing custom panes.
    */
-  render(ctx: CanvasRenderingContext2D, chart: IChart, subPaneTop: number): void;
+  render(ctx: CanvasRenderingContext2D, chart: IChart, subPaneTop: number, effectiveHeight?: number): void;
 
   /**
    * Render tooltip on overlayCanvas
@@ -72,7 +76,8 @@ export interface SubPane {
     barIndex: number,
     mouseY: number,
     subPaneTop: number,
-    axisX: number
+    axisX: number,
+    effectiveHeight?: number
   ): void;
 
   /**

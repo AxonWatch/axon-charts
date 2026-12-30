@@ -858,6 +858,25 @@ export class Chart {
     }
   }
 
+  /**
+   * Render every active sub-pane using the authoritative budget-adjusted
+   * layout geometry, clipped to its allocated vertical region so indicator
+   * content can never bleed into neighboring panes or the main chart.
+   */
+  private renderSubPanes(ctx: CanvasRenderingContext2D): void {
+    if (this.state.data.length === 0) return;
+    for (const layout of this._subPaneLayout) {
+      const top = this.state.chartBottom + layout.top;
+      if (layout.height <= 0) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, top, this.state.w, layout.height);
+      ctx.clip();
+      layout.pane.render(ctx, this, top, layout.height);
+      ctx.restore();
+    }
+  }
+
   public render(): void {
     if (this._destroyed) return;
     this.state.data = this.dataManager.data;
@@ -882,12 +901,7 @@ export class Chart {
     this.renderer.renderCandles();
     this.renderer.drawBackground(this.bgCtx, true);
     this.renderer.drawViewport(this.mainCtx);
-
-    // === Render all active sub-panes at their budget-fitted positions ===
-    for (const layout of this._subPaneLayout) {
-      layout.pane.render(this.bgCtx, this, this.state.chartBottom + layout.top);
-    }
-
+    this.renderSubPanes(this.bgCtx);
     this.crosshair.draw();
   }
 

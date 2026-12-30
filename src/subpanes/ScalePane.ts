@@ -119,9 +119,11 @@ export abstract class ScalePane implements SubPane {
     return Math.round(state.h * heightPercent);
   }
 
-  render(ctx: CanvasRenderingContext2D, chart: IChart, subPaneTop: number): void {
+  render(ctx: CanvasRenderingContext2D, chart: IChart, subPaneTop: number, effectiveHeight?: number): void {
     const { w, h, data, barWidth, axisWidth } = chart.state;
-    const subPaneHeight = this.computeHeight(chart.state, this.getOptions());
+    // Authoritative geometry: the shared layout stack's effective height when
+    // supplied (budget-adjusted), else the pane's configured height.
+    const subPaneHeight = Math.max(0, effectiveHeight ?? this.computeHeight(chart.state, this.getOptions()));
     const options = this.getOptions();
 
     if (!options?.show || subPaneHeight <= 0) return;
@@ -236,10 +238,10 @@ export abstract class ScalePane implements SubPane {
     // Compute indicator values once per render (cached in paneState.computedValues)
     this.paneState.computedValues = this.computeValues(chart);
 
-    // Top gap for visual comfort
-    const topGap = Math.max(12, Math.round(subPaneHeight * 0.12));
-    const bottomGap = Math.max(4, Math.round(subPaneHeight * 0.04));
-    const areaHeight = subPaneHeight - topGap - bottomGap;
+    // Top gap for visual comfort (small-container safe: areaHeight >= 1)
+    const topGap = Math.min(Math.max(12, Math.round(subPaneHeight * 0.12)), Math.max(0, subPaneHeight - 5));
+    const bottomGap = Math.min(Math.max(4, Math.round(subPaneHeight * 0.04)), Math.max(0, subPaneHeight - topGap - 1));
+    const areaHeight = Math.max(1, subPaneHeight - topGap - bottomGap);
     const areaTop = subPaneTop + topGap;
 
     // Draw the concrete content
@@ -319,18 +321,19 @@ export abstract class ScalePane implements SubPane {
     ctx.textAlign = 'left';
   }
 
-  renderAxisLabel(ctx: CanvasRenderingContext2D, chart: IChart, barIndex: number, mouseY: number, subPaneTop: number, axisX: number): void {
+  renderAxisLabel(ctx: CanvasRenderingContext2D, chart: IChart, barIndex: number, mouseY: number, subPaneTop: number, axisX: number, effectiveHeight?: number): void {
     const { data, axisWidth, w } = chart.state;
-    const subPaneHeight = this.computeHeight(chart.state, this.getOptions());
+    const subPaneHeight = Math.max(0, effectiveHeight ?? this.computeHeight(chart.state, this.getOptions()));
+    if (subPaneHeight <= 0) return;
 
     const maxVal = this.getMaxVisible(chart);
     const visibleMax = maxVal / this.paneState.scale;
     const visibleMin = this.getMinVisible(chart) + this.paneState.offset;
     const visibleRange = Math.max(1, visibleMax - visibleMin);
 
-    const topGap = Math.max(12, Math.round(subPaneHeight * 0.12));
-    const bottomGap = Math.max(4, Math.round(subPaneHeight * 0.04));
-    const areaHeight = subPaneHeight - topGap - bottomGap;
+    const topGap = Math.min(Math.max(12, Math.round(subPaneHeight * 0.12)), Math.max(0, subPaneHeight - 5));
+    const bottomGap = Math.min(Math.max(4, Math.round(subPaneHeight * 0.04)), Math.max(0, subPaneHeight - topGap - 1));
+    const areaHeight = Math.max(1, subPaneHeight - topGap - bottomGap);
     const areaTop = subPaneTop + topGap;
 
     const ratio = 1 - (mouseY - areaTop) / areaHeight;

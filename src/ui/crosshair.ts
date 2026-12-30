@@ -2,6 +2,7 @@ import { LAYOUT } from '../core/layout.js';
 import { xToIndex, yToPrice, deriveVisibleStartIdx, indexToX } from '../utils/projection.js';
 import { IChart, Bar } from '../types/index.js';
 import { PriceFormatter } from '../utils/formatter.js';
+import { getSubPaneStack } from '../utils/subPaneLayout.js';
 
 /**
  * Crosshair overlay with OHLC tooltip
@@ -312,22 +313,20 @@ export class Crosshair {
     const labelHeight = LAYOUT.LABEL_HEIGHT;
 
     // === NEW: Generic sub-pane axis labels ===
-    // First check if we're over any sub-pane
-    let currentTop = chartBottom;
+    // Use the shared budget-adjusted layout stack (effective heights) so
+    // crosshair labels match the rendered pane regions exactly.
     let isOverSubPane = false;
-
-    for (const pane of this.chart.getActiveSubPanes()) {
-      const subPaneHeight = pane.computeHeight(this.chart.state, pane.getOptions());
-      const isOverThisPane = this.y > currentTop && this.y <= currentTop + subPaneHeight;
-
+    for (const layout of getSubPaneStack(this.chart as any)) {
+      const currentTop = chartBottom + layout.top;
+      const isOverThisPane = this.y > currentTop && this.y <= currentTop + layout.height;
       if (isOverThisPane) {
-        // Sub-pane handles its own label rendering (box + text)
-        pane.renderAxisLabel(this.overlayCtx, this.chart, barIndex, this.y, currentTop, this.chart.state.w - this.chart.state.axisWidth);
+        layout.pane.renderAxisLabel(
+          this.overlayCtx, this.chart, barIndex, this.y, currentTop,
+          this.chart.state.w - this.chart.state.axisWidth, layout.height
+        );
         isOverSubPane = true;
-        break; // Only show label for topmost pane under cursor
+        break;
       }
-
-      currentTop += subPaneHeight;
     }
 
     // If not over any sub-pane, draw main chart price label
