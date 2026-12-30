@@ -110,15 +110,19 @@ export class Axes {
     const isDailyPlus = interval >= 86400000;
 
     // 4. Styles
+    // Vertical grid visibility is controlled by grid options only; the
+    // time-axis visibility option controls the time-axis row and its labels.
+    // They are independent (both may render alone or together).
     const vertOptions = this.chart.options.grid.vertLines || {};
+    const drawVertLines = this.chart.options.grid.show && vertOptions.show !== false;
+    const showLabels = this.chart.options.timeScale.visible;
+    if (!drawVertLines && !showLabels) return;
+
     ctx.fillStyle = this.chart.options.layout.textColor ?? '#888';
     ctx.font = `${this.chart.options.layout.fontSize ?? 12}px ${this.chart.options.layout.fontFamily ?? 'system-ui'}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (!this.chart.options.timeScale.visible) return;
-
-    const drawVertLines = this.chart.options.grid.show && vertOptions.show !== false;
     if (drawVertLines) {
       ctx.strokeStyle = vertOptions.color ?? '#2a2a2a';
       ctx.lineWidth = vertOptions.width ?? 1;
@@ -155,7 +159,7 @@ export class Axes {
           ctx.lineTo(x, h - bottomMargin);
           ctx.stroke();
         }
-        if (x - lastLabelX >= MIN_LABEL_SPACING) {
+        if (showLabels && x - lastLabelX >= MIN_LABEL_SPACING) {
           const label = this.formatBoundaryLabel(t, prevBoundaryTime, interval, isDailyPlus);
           const halfW = ctx.measureText(label).width / 2;
           if (x - halfW > lastLabelRight + 2) {

@@ -3,7 +3,6 @@ import { IChart, Bar } from '../types/index.js';
 import type { ChartState } from '../utils/projection.js';
 import { LAYOUT } from '../core/layout.js';
 import { deriveVisibleStartIdx, indexToX, xToIndex } from '../utils/projection.js';
-import { calculateTimeStep } from '../utils/math.js';
 
 /**
  * Abstract base for sub-panes that have their own independent Y-axis scale.
@@ -203,33 +202,11 @@ export abstract class ScalePane implements SubPane {
       ctx.stroke();
     }
 
-    // Re-draw vertical grid lines through sub-pane — time-anchored, full width
-    // Same time-boundary logic as the main chart grid for consistent alignment.
-    const vertOpts = chart.options.grid.vertLines || {};
-    if (chart.options.grid.show && vertOpts.show !== false) {
-      ctx.strokeStyle = vertOpts.color ?? '#2a2a2a';
-      ctx.lineWidth = vertOpts.width ?? 1;
-      ctx.setLineDash([]);
-      const step = Math.max(1, calculateTimeStep(barWidth) || 1);
-      const interval = data.length > 1 ? data[1].time - data[0].time : 60000;
-      const stepMs = step * interval;
-      const firstGridIdx = Math.ceil((-chart.state.offsetX - 100) / barWidth);
-      const lastGridIdx = Math.floor((chartAreaWidth - chart.state.offsetX + 100) / barWidth);
-      const firstVirtualTime = data[0].time + (firstGridIdx * interval);
-      const lastVirtualTime = data[0].time + (lastGridIdx * interval);
-      const firstBoundary = Math.ceil(firstVirtualTime / stepMs) * stepMs;
-      for (let t = firstBoundary; t <= lastVirtualTime; t += stepMs) {
-        const virtualIndex = (t - data[0].time) / interval;
-        const x = indexToX(virtualIndex, chart.state);
-        if (x < -100 || x > chartAreaWidth + 100) continue;
-        if (x >= 0 && x <= chartAreaWidth) {
-          ctx.beginPath();
-          ctx.moveTo(x, subPaneTop);
-          ctx.lineTo(x, subPaneTop + subPaneHeight);
-          ctx.stroke();
-        }
-      }
-    }
+    // Vertical time-grid lines are NOT drawn here: the main chart's single
+    // authoritative time-grid pass already spans the full usable chart height
+    // (through every active sub-pane), so re-drawing them per pane produced
+    // duplicate/misaligned lines. Horizontal value-grid lines stay independent
+    // below because each indicator has its own value scale.
 
     // Draw horizontal grid lines inside sub-pane
     const horzOpts = chart.options.grid.horzLines || {};

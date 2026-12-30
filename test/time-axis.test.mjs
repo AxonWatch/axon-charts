@@ -167,3 +167,76 @@ test('timeframe × timezone matrix renders vertical grid and labels consistently
     }
   }
 });
+
+
+function captureVerticalSegments(chart) {
+  const bgId = chart.bgCtx.__id;
+  const segs = [];
+  for (let i = 0; i < ops.length - 1; i++) {
+    const a = ops[i], b = ops[i + 1];
+    if (a.ctx === bgId && a.op === 'moveTo' && b.op === 'lineTo' && Math.abs(a.args[0] - b.args[0]) < 0.01 && b.args[1] > a.args[1] + 5) {
+      segs.push({ x: a.args[0], y0: a.args[1], y1: b.args[1] });
+    }
+  }
+  return segs;
+}
+function captureTimeLabelTexts(chart) {
+  const bgId = chart.bgCtx.__id;
+  const labelY = chart.state.h - chart.state.bottomMargin / 2;
+  return ops.filter(o => o.ctx === bgId && o.op === 'fillText' && Math.abs(o.args[2] - labelY) < 0.5).map(o => String(o.args[0]));
+}
+
+test('vertical grid and time-label visibility are independent per configuration matrix', () => {
+  const bars = makeBars(60, { interval: 86400000 });
+  const cases = [
+    { gridShow: true, vertShow: true, timeVisible: true, lines: true, labels: true },
+    { gridShow: true, vertShow: true, timeVisible: false, lines: true, labels: false },
+    { gridShow: true, vertShow: false, timeVisible: true, lines: false, labels: true },
+    { gridShow: true, vertShow: false, timeVisible: false, lines: false, labels: false },
+    { gridShow: false, vertShow: true, timeVisible: true, lines: false, labels: true },
+    { gridShow: false, vertShow: true, timeVisible: false, lines: false, labels: false }
+  ];
+  for (const cse of cases) {
+    const chart = createChart({
+      grid: { show: cse.gridShow, vertLines: { show: cse.vertShow } },
+      timeScale: { visible: cse.timeVisible, timezone: 'UTC' }
+    }, bars);
+    clearOps(); chart.render();
+    const segs = captureVerticalSegments(chart);
+    const mainVert = segs.filter(s => Math.abs(s.y0) < 0.01);
+    const labels = captureTimeLabelTexts(chart);
+    const key = JSON.stringify(cse);
+    assert.equal(mainVert.length > 0, cse.lines, 'vertical lines ' + key);
+    assert.equal(labels.length > 0, cse.labels, 'labels ' + key);
+    chart.destroy();
+  }
+});
+
+test('vertical grid appears once across main chart and all active sub-panes', () => {
+  const bars = makeBars(200, { interval: 86400000 });
+  const base = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  clearOps(); base.render();
+  const baseSegs = captureVerticalSegments(base).filter(s => Math.abs(s.y0) < 0.01);
+  base.destroy();
+
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  chart.setOptions({ volume: { show: true }, rsi: { show: true } });
+  clearOps(); chart.render();
+  const segs = captureVerticalSegments(chart);
+  const mainSegs = segs.filter(s => Math.abs(s.y0) < 0.01);
+  const paneSegs = segs.filter(s => s.y0 > 0);
+  assert.ok(mainSegs.length > 0);
+  assert.equal(paneSegs.length, 0, 'no sub-pane-only vertical grid segments');
+  assert.equal(mainSegs.length, baseSegs.length, 'no duplicate vertical lines when panes are active');
+  const chartBottom = chart.state.chartBottom;
+  const bottomEdge = chart.state.h - chart.state.bottomMargin;
+  assert.ok(mainSegs.every(s => s.y1 >= bottomEdge - 0.01), 'grid lines continue to the time-axis boundary');
+  // Independent horizontal value grid inside the pane region is still drawn
+  const paneHorz = [];
+  for (let i = 0; i < ops.length - 1; i++) {
+    const a = ops[i], b = ops[i + 1];
+    if (a.op === 'moveTo' && b.op === 'lineTo' && Math.abs(a.args[1] - b.args[1]) < 0.01 && Math.abs(a.args[0]) < 0.5 && a.args[1] > chartBottom) paneHorz.push(a.args[1]);
+  }
+  assert.ok(paneHorz.length > 0, 'horizontal indicator grids remain');
+  chart.destroy();
+});
