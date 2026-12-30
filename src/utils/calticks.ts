@@ -64,6 +64,25 @@ export function chooseCalendarStep(interval: number, barWidth: number, targetPx:
  * Yields ascending instants. tz-aware: days start at local 00:00, months at
  * local month starts.
  */
+const MS_PER_DAY = 86400000;
+
+/** Civil (proleptic Gregorian) day serial from numeric calendar parts. */
+function civilDaySerial(year: number, month: number, day: number): number {
+  return Math.floor(Date.UTC(year, month - 1, day) / MS_PER_DAY);
+}
+
+/** Numeric calendar parts from a civil day serial (independent of timezone). */
+function civilFromDaySerial(serial: number): { year: number; month: number; day: number } {
+  const d = new Date(serial * MS_PER_DAY);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+/**
+ * Generate calendar boundary timestamps covering [firstT, lastT].
+ * Yields ascending instants. tz-aware: days start at local 00:00, months at
+ * local month starts. All calendar arithmetic uses structured numeric parts —
+ * never locale-formatted strings — and local midnight resolution is DST-safe.
+ */
 export function* calendarBoundaries(
   firstT: number,
   lastT: number,
@@ -71,53 +90,55 @@ export function* calendarBoundaries(
   timezone?: string
 ): Generator<number> {
   if (lastT < firstT) return;
+  const tz = PriceFormatter.isValidTimezone(timezone) ? timezone : undefined;
 
   if (step.kind === 'time') {
-    // Walk day by day from the zoned midnight at/before firstT, stepping
-    // through the day in `step.ms` slots. DST-short/long days self-correct
-    // because each day restarts from its own computed local midnight.
-    let dayStart = PriceFormatter.zonedDayStartMs(firstT, timezone);
+    // Walk civil days from the local date containing firstT; each day starts
+    // at its own resolved local midnight (handles 23h/25h DST days and
+    // skipped/ambiguous midnight transitions).
+    const p0 = PriceFormatter.getWallParts(firstT, tz);
+    let serial = civilDaySerial(p0.year, p0.month, p0.day);
+    let dayStart = PriceFormatter.zonedDateStartMs(p0.year, p0.month, p0.day, tz);
     let guard = 0;
-    while (dayStart <= lastT && guard++ < 10000) {
-      const nextDay = PriceFormatter.zonedDayStartMs(dayStart + 86400000, timezone);
+    while (dayStart <= lastT && guard++ < 20000) {
+      const nextParts = civilFromDaySerial(serial + 1);
+      const nextDay = PriceFormatter.zonedDateStartMs(nextParts.year, nextParts.month, nextParts.day, tz);
+      if (!(nextDay > dayStart)) break; // defensive: never loop forever
       for (let t = dayStart; t < nextDay && t <= lastT; t += step.ms) {
         if (t >= firstT) yield t;
       }
+      serial++;
       dayStart = nextDay;
     }
     return;
   }
 
   if (step.kind === 'day') {
-    // Anchor: local day starts; only boundaries on day-index multiples of n
-    let dayIdx = Math.floor(PriceFormatter.zonedDayStartMs(firstT, timezone) / 86400000);
-    const lastDayIdx = Math.floor(PriceFormatter.zonedDayStartMs(lastT, timezone) / 86400000) + 1;
-    const firstAligned = Math.ceil(dayIdx / step.n) * step.n;
+    const startParts = PriceFormatter.getWallParts(firstT, tz);
+    const endParts = PriceFormatter.getWallParts(lastT, tz);
+    const startSerial = civilDaySerial(startParts.year, startParts.month, startParts.day);
+    const endSerial = civilDaySerial(endParts.year, endParts.month, endParts.day);
+    const firstAligned = Math.ceil(startSerial / step.n) * step.n;
     let guard = 0;
-    for (let k = firstAligned; k <= lastDayIdx && guard++ < 10000; k += step.n) {
-      // Snap the nominal day count to a real local midnight (DST-safe)
-      const nominal = k * 86400000;
-      const t = PriceFormatter.zonedDayStartMs(Math.max(nominal, firstT), timezone);
+    for (let k = firstAligned; k <= endSerial && guard++ < 20000; k += step.n) {
+      const { year, month, day } = civilFromDaySerial(k);
+      const t = PriceFormatter.zonedDateStartMs(year, month, day, tz);
       if (t >= firstT && t <= lastT) yield t;
     }
     return;
   }
 
-  // Month tier: walk local month starts
-  const startParts = PriceFormatter.getWallParts(
-    PriceFormatter.zonedDayStartMs(firstT, timezone), timezone
-  );
+  // Month tier: walk local month starts from structured calendar components.
+  const startParts = PriceFormatter.getWallParts(firstT, tz);
+  const endParts = PriceFormatter.getWallParts(lastT, tz);
   const startMonthIdx = startParts.year * 12 + (startParts.month - 1);
-  const endMonthKey = PriceFormatter.getZonedMonthKey(lastT, timezone); // 'yyyy-mm'
-  const endParts = endMonthKey.split('-');
-  const lastMonthIdx = +endParts[0] * 12 + (+endParts[1] - 1) + 1;
+  const endMonthIdx = endParts.year * 12 + (endParts.month - 1);
   const firstAligned = Math.ceil(startMonthIdx / step.n) * step.n;
   let guard = 0;
-  for (let m = firstAligned; m <= lastMonthIdx && guard++ < 10000; m += step.n) {
+  for (let m = firstAligned; m <= endMonthIdx && guard++ < 5000; m += step.n) {
     const year = Math.floor(m / 12);
-    const month = m % 12;
-    const nominalFirstDay = Date.UTC(year, month, 1);
-    const t = PriceFormatter.zonedDayStartMs(nominalFirstDay, timezone);
+    const month = (m % 12) + 1;
+    const t = PriceFormatter.zonedDateStartMs(year, month, 1, tz);
     if (t >= firstT && t <= lastT) yield t;
   }
 }

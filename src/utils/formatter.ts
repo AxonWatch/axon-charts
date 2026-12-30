@@ -207,8 +207,6 @@ export class PriceFormatter {
   private static dateFormatCache = new Map<string, Intl.DateTimeFormat>();
 
   private static wallPartsCache = new Map<string, Intl.DateTimeFormat>();
-  private static monthKeyCache = new Map<string, Intl.DateTimeFormat>();
-  private static yearKeyCache = new Map<string, Intl.DateTimeFormat>();
   private static monthShortCache = new Map<string, Intl.DateTimeFormat>();
   private static dayNumCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -241,6 +239,50 @@ export class PriceFormatter {
   }
 
   /**
+   * Epoch-ms of local 00:00 (midnight) of a calendar date in `timezone`.
+   *
+   * Uses structured calendar components and resolves the timezone offset at
+   * the boundary itself (iterative, DST-safe) instead of assuming UTC
+   * midnight equals local midnight or that offsets are constant during a day.
+   * If local midnight is skipped by a DST transition, returns the first valid
+   * instant of that local calendar date.
+   */
+  static zonedDateStartMs(year: number, month: number, day: number, timezone?: string): number {
+    const tz = PriceFormatter.isValidTimezone(timezone) ? timezone : undefined;
+    if (!tz) return new Date(year, month - 1, day).getTime();
+    const targetWall = Date.UTC(year, month - 1, day, 0, 0, 0);
+    // Iterate offset estimate: at most a couple of passes for DST boundaries.
+    let probe = Date.UTC(year, month - 1, day, 12, 0, 0);
+    for (let i = 0; i < 4; i++) {
+      const p = PriceFormatter.getWallParts(probe, tz);
+      const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - probe;
+      const candidate = targetWall - offset;
+      const q = PriceFormatter.getWallParts(candidate, tz);
+      const qWall = Date.UTC(q.year, q.month - 1, q.day, q.hour, q.minute, q.second);
+      const delta = targetWall - qWall;
+      if (delta === 0) return candidate;
+      probe = candidate + delta;
+    }
+    // Fallback for unusual zones where midnight is skipped/ambiguous:
+    // find the first instant whose local calendar date is the target date.
+    const start = targetWall - 18 * 3600000;
+    const end = targetWall + 18 * 3600000;
+    let firstHour = null;
+    for (let t = start; t <= end; t += 3600000) {
+      const p = PriceFormatter.getWallParts(t, tz);
+      if (p.year === year && p.month === month && p.day === day) { firstHour = t; break; }
+    }
+    if (firstHour !== null) {
+      for (let t = firstHour - 3600000; t <= firstHour; t += 60000) {
+        const p = PriceFormatter.getWallParts(t, tz);
+        if (p.year === year && p.month === month && p.day === day) return t;
+      }
+      return firstHour;
+    }
+    return targetWall;
+  }
+
+  /**
    * Epoch-ms of local 00:00 (midnight) of the calendar day containing `ts`,
    * in `timezone` (browser-local when undefined). Used to snap time-axis
    * boundaries to calendar days.
@@ -252,38 +294,23 @@ export class PriceFormatter {
       return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     }
     const p = PriceFormatter.getWallParts(ts, tz);
-    // Wall-clock offset at this instant: wall time read as UTC minus actual UTC
-    const wallUTC = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-    const offset = wallUTC - ts;
-    const localMs = ts + offset;
-    const dayLocal = Math.floor(localMs / 86400000) * 86400000;
-    return dayLocal - offset;
+    return PriceFormatter.zonedDateStartMs(p.year, p.month, p.day, tz);
   }
 
-  /** Calendar month identity ('yyyy-mm') of an instant in `timezone`. */
+  /**
+   * Canonical calendar month identity ('yyyy-mm', 1-based month, zero-padded)
+   * of an instant in `timezone`. Locale-independent: never derived from a
+   * locale-formatted date string.
+   */
   static getZonedMonthKey(ts: number, timezone?: string): string {
-    const tz = PriceFormatter.isValidTimezone(timezone) ? timezone : undefined;
-    const d = new Date(ts);
-    if (!tz) return `${d.getFullYear()}-${d.getMonth()}`;
-    let fmt = PriceFormatter.monthKeyCache.get(tz);
-    if (!fmt) {
-      fmt = new Intl.DateTimeFormat('en', { timeZone: tz, year: 'numeric', month: '2-digit' });
-      PriceFormatter.monthKeyCache.set(tz, fmt);
-    }
-    return fmt.format(d);
+    const p = PriceFormatter.getWallParts(ts, timezone);
+    return `${p.year}-${String(p.month).padStart(2, '0')}`;
   }
 
-  /** Calendar year of an instant in `timezone` (numeric, as string). */
+  /** Calendar year of an instant in `timezone`, as a string. */
   static getZonedYear(ts: number, timezone?: string): string {
-    const tz = PriceFormatter.isValidTimezone(timezone) ? timezone : undefined;
-    const d = new Date(ts);
-    if (!tz) return `${d.getFullYear()}`;
-    let fmt = PriceFormatter.yearKeyCache.get(tz);
-    if (!fmt) {
-      fmt = new Intl.DateTimeFormat('en', { timeZone: tz, year: 'numeric' });
-      PriceFormatter.yearKeyCache.set(tz, fmt);
-    }
-    return fmt.format(d);
+    const p = PriceFormatter.getWallParts(ts, timezone);
+    return `${p.year}`;
   }
 
   /** Short month name ('Jan'..'Dec') of an instant in `timezone`. */
