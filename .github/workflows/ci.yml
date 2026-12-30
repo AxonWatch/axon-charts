@@ -36,5 +36,13 @@ jobs:
       - name: Browser smoke tests
         run: npm run test:browser
 
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-screenshots
+          path: test-artifacts
+          if-no-files-found: ignore
+
       - name: Package contents
         run: npm pack --dry-run

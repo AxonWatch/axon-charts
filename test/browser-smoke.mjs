@@ -360,7 +360,9 @@ try {
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       const data = shot?.result?.data;
       if (data) {
-        const f = path.join(os.tmpdir(), `axon-browser-fail-${Date.now()}.png`);
+        const artifactDir = process.env.SMOKE_ARTIFACT_DIR || path.join(root, 'test-artifacts');
+        fs.mkdirSync(artifactDir, { recursive: true });
+        const f = path.join(artifactDir, `browser-fail-${Date.now()}.png`);
         fs.writeFileSync(f, Buffer.from(data, 'base64'));
         console.error('browser-smoke screenshot saved:', f);
       }
