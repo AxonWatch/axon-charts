@@ -77,3 +77,47 @@ test('agent context reports effective pane geometry matching rendered layout', (
   }
   chart.destroy();
 });
+
+
+test('fast streaming with price-range expansion restores sub-pane content (AX-13)', () => {
+  const bars = makeBars(200);
+  const chart = createChart({ volume: { show: true }, rsi: { show: true } }, bars);
+  chart.render();
+  const layout = chart._subPaneLayout;
+  const bgId = chart.bgCtx.__id;
+  const last = { ...bars[bars.length - 1] };
+  // Expand the visible price range > 1.5% in a single same-candle fast tick
+  const tick = { ...last, close: last.close + 5, high: last.high + 5 };
+  clearOps();
+  chart.updateLastBarFast(tick);
+  const clips = ops.filter(o => o.ctx === bgId && o.op === 'rect' && o.args[0] === 0 && o.args[2] === chart.state.w && o.args[3] < chart.state.h);
+  assert.equal(clips.length, layout.length, 'panes restored after background invalidation');
+  for (let i = 0; i < layout.length; i++) {
+    assert.ok(Math.abs(clips[i].args[1] - (chart.state.chartBottom + layout[i].top)) < 0.01);
+    assert.ok(Math.abs(clips[i].args[3] - layout[i].height) < 0.51);
+  }
+  // Full-canvas background repaint occurs before pane restoration, never after
+  const fullBg = ops.map((o, i) => ({ o, i })).filter(x => x.o.ctx === bgId && x.o.op === 'fillRect' && x.o.args[0] === 0 && x.o.args[1] === 0 && x.o.args[2] === chart.state.w && x.o.args[3] === chart.state.h);
+  assert.ok(fullBg.length > 0);
+  const firstClipIdx = ops.findIndex(o => o.ctx === bgId && o.op === 'clip');
+  assert.ok(firstClipIdx > fullBg[fullBg.length - 1].i, 'pane content drawn after the background repaint');
+  // Pane content/labels exist in the restored pass
+  const paneTexts = ops.filter(o => o.ctx === bgId && o.op === 'fillText').map(o => String(o.args[0]));
+  assert.ok(paneTexts.some(s => s.includes('RSI') || s.includes('Volume')), 'pane labels restored');
+  chart.destroy();
+});
+
+test('ordinary fast ticks do not trigger background or pane repaint', () => {
+  const bars = makeBars(200);
+  const chart = createChart({ volume: { show: true } }, bars);
+  chart.render();
+  const bgId = chart.bgCtx.__id;
+  const last = { ...bars[bars.length - 1] };
+  clearOps();
+  chart.updateLastBarFast({ ...last, close: last.close + 0.0001 });
+  const fullBg = ops.filter(o => o.ctx === bgId && o.op === 'fillRect' && o.args[0] === 0 && o.args[1] === 0 && o.args[2] === chart.state.w && o.args[3] === chart.state.h);
+  const clips = ops.filter(o => o.ctx === bgId && o.op === 'clip');
+  assert.equal(fullBg.length, 0);
+  assert.equal(clips.length, 0);
+  chart.destroy();
+});

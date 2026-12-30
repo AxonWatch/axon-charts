@@ -1054,9 +1054,12 @@ export class Chart {
     this.renderer.updateLastCandleInBuffer();
     this.renderer.drawViewport(this.mainCtx);
 
-    // Redraw background if price range expanded significantly (flash crash)
+    // Redraw background if price range expanded significantly (flash crash).
+    // drawBackground clears the entire bg canvas (including sub-pane regions),
+    // so restore active sub-panes with the same effective layout geometry.
     if (rangeChanged) {
       this.renderer.drawBackground(this.bgCtx, true);
+      this.renderSubPanes(this.bgCtx);
     }
 
     // Current price line is drawn atomically inside drawViewport — no separate call needed
