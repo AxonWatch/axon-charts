@@ -22,6 +22,7 @@ The repository HTML files keep their pinned production CDN references; only the 
 - `npm run test:browser` -- real-browser smoke tests using system Chrome/Chromium (CDP, deterministic local data, controlled-color pixel assertions for indicator/grid rendering; set `CHROME_PATH` if Chrome is not in a standard location). Failure screenshots are written to `test-artifacts/` (gitignored) and uploaded by CI.
 - `npm run typecheck` -- TypeScript strict check
 - `npm pack --dry-run` -- inspect the published package contents
+- `npm run verify:release` -- final release-only check: exact version agreement across package.json/lock, README badge, docs, hosted pages, CDN pins, built bundle banners/runtime versions and a dated CHANGELOG header. Run after both release commits; not part of intermediate npm test runs.
 
 ## Project Structure
 

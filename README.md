@@ -267,6 +267,7 @@ interface Bar {
 - `npm run test:browser` -- real-browser smoke tests (system Chrome/Chromium via CDP)
 - `npm run typecheck` -- TypeScript strict check
 - `npm pack --dry-run` -- inspect published package contents
+- `npm run verify:release` -- final release-only version-consistency verification (after the version bump + reference commits)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
