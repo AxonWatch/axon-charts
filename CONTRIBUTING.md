@@ -10,8 +10,18 @@ Be respectful, constructive, and professional. This is an open-source project an
 
 1. Clone the repo
 2. `npm install`
-3. `npm run build` -- builds `dist/chart.js`
-4. Open `html/demo.html` in a browser for manual testing
+3. `npm run build` -- builds `dist/chart.js`, `dist/chart.esm.js`, `dist/chart.cjs` and declarations
+4. `npm run dev:serve` -- serves the HTML pages locally against the **local build** (`dist/chart.js`), rewriting the production CDN script tag in served HTML only; open the printed localhost URL
+5. For live rebuilds: `npm run dev` (watch) in a second terminal -- the dev server cache-busts the local bundle automatically
+
+The repository HTML files keep their pinned production CDN references; only the locally served response is rewritten. Production Pages continues to use the pinned npm release.
+
+## Testing
+
+- `npm test` -- Node-based regression suite (`node:test`, no extra dependencies; builds if `dist/` is stale)
+- `npm run test:browser` -- real-browser smoke tests using system Chrome/Chromium (CDP, deterministic local data; set `CHROME_PATH` if Chrome is not in a standard location)
+- `npm run typecheck` -- TypeScript strict check
+- `npm pack --dry-run` -- inspect the published package contents
 
 ## Project Structure
 
@@ -28,8 +38,8 @@ html/             -- GitHub Pages hosted files (demos, examples, docs viewer)
 ## Pull Request Process
 
 1. Work on `main` (a feature branch off `main` for larger changes)
-2. Ensure `npm run build` succeeds with no errors
-3. Verify `html/demo.html` shows no console errors
+2. Ensure `npm run typecheck`, `npm run build`, `npm test` and `npm run test:browser` succeed
+3. Verify the local build through `npm run dev:serve` (demo, examples, benchmark pages)
 4. Update docs if your change affects the public API or options
 
 ## Coding Standards

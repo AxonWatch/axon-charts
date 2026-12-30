@@ -31,7 +31,8 @@
     "typecheck": "tsc --noEmit",
     "pretest": "node scripts/ensure-build.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:browser": "node test/browser-smoke.mjs"
+    "test:browser": "node test/browser-smoke.mjs",
+    "dev:serve": "node scripts/dev-server.mjs"
   },
   "keywords": [
     "candlestick",
