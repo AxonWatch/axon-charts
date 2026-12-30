@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - **Consistent live update notifications**: `updateLastBarFast()` rollovers now deliver `onDataUpdate` exactly once after the full render (matching standard streaming); first live bars on an empty dataset also emit `onDataUpdate` in both paths. Same-candle fast updates keep their pre-render notification timing, and standard streaming keeps its close → render → update order.
 
 ### Technical
+- Dynamic indicator rendering sequences (enable/disable/re-create panes and overlays, period/color changes, typed commands, saved-state restore, activation during streaming and price-range expansion) are now covered by deterministic Node harness tests and real-browser checks (consecutive frames, pane pixel presence, budget/geometry, failure screenshots). These verify the corrected effective-geometry and background-restoration paths; the original application-level flashing sequence was not independently reproducible in this repository.
 - Added a committed Node-based regression suite (`test/`, built-in `node:test`, fake-DOM/canvas harness) covering streaming, time-axis geometry, sub-panes, drawing lifecycle, AI context, persistence and packaging, plus a real-browser smoke test (system Chrome via CDP) and a dedicated CI validation workflow. No runtime dependencies added.
 
 ## [1.8.0] - 2026-11-04

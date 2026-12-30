@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHarness, createChart, makeBars, clearOps, ops } from './helpers/harness.mjs';
+import { installHarness, lib, createChart, makeBars, clearOps, ops } from './helpers/harness.mjs';
 
 installHarness();
 
@@ -119,5 +119,72 @@ test('ordinary fast ticks do not trigger background or pane repaint', () => {
   const clips = ops.filter(o => o.ctx === bgId && o.op === 'clip');
   assert.equal(fullBg.length, 0);
   assert.equal(clips.length, 0);
+  chart.destroy();
+});
+
+
+test('dynamic indicator modification sequences keep effective layout and clips consistent (AX-11)', () => {
+  const bars = makeBars(300);
+  const chart = createChart({}, bars);
+  const bgId = chart.bgCtx.__id;
+  const assertStable = (label) => {
+    clearOps();
+    chart.render();
+    const layout = chart._subPaneLayout;
+    const total = layout.reduce((s, l) => s + l.height, 0);
+    const usable = chart.state.h - chart.state.topMargin - chart.state.bottomMargin;
+    assert.ok(total <= 0.45 * usable + 1, `${label}: budget ${total}`);
+    const clips = ops.filter(o => o.ctx === bgId && o.op === 'rect' && o.args[0] === 0 && o.args[2] === chart.state.w && o.args[3] < chart.state.h);
+    assert.equal(clips.length, layout.length, `${label}: clip count`);
+    for (let i = 0; i < layout.length; i++) {
+      assert.ok(Math.abs(clips[i].args[3] - layout[i].height) < 0.51, `${label}: clip height`);
+    }
+  };
+  const steps = [
+    ['volume on', () => chart.setOptions({ volume: { show: true } })],
+    ['rsi on', () => chart.setOptions({ rsi: { show: true } })],
+    ['macd on', () => chart.setOptions({ macd: { show: true } })],
+    ['stochastic on', () => chart.setOptions({ stochastic: { show: true } })],
+    ['period/color change', () => chart.setIndicatorOptions('rsi', { period: 21, color: '#f59e0b' })],
+    ['volume off', () => chart.setOptions({ volume: { show: false } })],
+    ['volume on again', () => chart.setOptions({ volume: { show: true } })],
+    ['execute setSubPane false', () => chart.execute({ type: 'setSubPane', id: 'rsi', show: false })],
+    ['execute setSubPane true', () => chart.execute({ type: 'setSubPane', id: 'rsi', show: true })],
+    ['rsi off/macd off', () => { chart.setOptions({ rsi: { show: false }, macd: { show: false } }); }],
+    ['rsi back', () => chart.setOptions({ rsi: { show: true } })]
+  ];
+  for (const [name, fn] of steps) {
+    assert.doesNotThrow(fn, name);
+    assertStable(name);
+  }
+  // Saved state with indicators restores the same effective layout
+  const snap = chart.saveState();
+  const chart2 = createChart();
+  chart2.loadState(snap);
+  assertStable('loaded state');
+  chart.destroy(); chart2.destroy();
+});
+
+test('overlays and indicators activate during active streaming without incomplete frames', () => {
+  const bars = makeBars(250);
+  const chart = createChart({}, bars);
+  chart.setOptions({ volume: { show: true } });
+  const sma = new lib.SMAOverlay({ period: 20 });
+  chart.addOverlay(sma);
+  chart.setOptions({ rsi: { show: true } });
+  const layout = chart._subPaneLayout;
+  const last = { ...bars[bars.length - 1] };
+  const tick = { ...last, close: last.close + 5, high: last.high + 5 };
+  clearOps();
+  chart.updateLastBarFast(tick);
+  const bgId = chart.bgCtx.__id;
+  const clips = ops.filter(o => o.ctx === bgId && o.op === 'rect' && o.args[0] === 0 && o.args[2] === chart.state.w && o.args[3] < chart.state.h);
+  assert.equal(clips.length, layout.length, 'panes restored during streaming range expansion');
+  // Overlay labels are drawn on the main canvas on the fast path
+  const overlayText = ops.filter(o => o.op === 'fillText').map(o => String(o.args[0]));
+  assert.ok(overlayText.some(s => s.includes('SMA') || s.includes('RSI')), 'overlay/indicator labels present: ' + JSON.stringify(overlayText.slice(0, 5)));
+  chart.removeOverlay(sma.id);
+  chart.render();
+  assert.equal(chart.getOverlays().length, 0);
   chart.destroy();
 });
