@@ -19,7 +19,7 @@ The repository HTML files keep their pinned production CDN references; only the 
 ## Testing
 
 - `npm test` -- Node-based regression suite (`node:test`, no extra dependencies; builds if `dist/` is stale)
-- `npm run test:browser` -- real-browser smoke tests using system Chrome/Chromium (CDP, deterministic local data; set `CHROME_PATH` if Chrome is not in a standard location)
+- `npm run test:browser` -- real-browser smoke tests using system Chrome/Chromium (CDP, deterministic local data, controlled-color pixel assertions for indicator/grid rendering; set `CHROME_PATH` if Chrome is not in a standard location). Failure screenshots are written to `test-artifacts/` (gitignored) and uploaded by CI.
 - `npm run typecheck` -- TypeScript strict check
 - `npm pack --dry-run` -- inspect the published package contents
 

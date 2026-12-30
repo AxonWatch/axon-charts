@@ -176,9 +176,10 @@ ws.onmessage = (event) => {
 
 ## Data requirements
 
-- Bars require finite numeric `time`, `open`, `high`, `low`, `close`; `volume` is optional (absent/null allowed, otherwise must be finite). Non-finite values are rejected.
+- Bars require finite numeric `time`, `open`, `high`, `low`, `close`; `volume` is optional (absent/`undefined`/`null` allowed; otherwise must be a finite number — numeric strings and non-finite values are rejected).
 - Supply bars in ascending, unique timestamp order. The library does not sort, deduplicate, merge overlapping history, or enforce OHLC relationships in this release — those are host responsibilities; strict validation is planned separately.
 - Live updates must be chronological: `updateLastBar()` / `updateLastBarFast()` update the current candle when the timestamp matches the last bar and append when any different timestamp arrives. `setData()` expects a complete ordered dataset; `prependData()` expects ordered bars older than the current first bar; `appendBar()` expects a completed bar later than the last bar.
+- At `data.maxBars` capacity: following charts preserve the latest candle at the right edge and the configured gap. Historical (non-following) views preserve visible timestamps while those bars remain retained; if all previously visible candles are evicted, the viewport falls back to the earliest retained data within normal navigation bounds, stays non-following, and `scrollToLatest()` can return to the live edge.
 
 ## Initial History Loading
 
