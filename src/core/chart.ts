@@ -1072,9 +1072,13 @@ export class Chart {
     if (!bar) throw new Error('AxonCharts: Bar data is null or undefined');
     const fields: (keyof Bar)[] = ['time', 'open', 'high', 'low', 'close'];
     for (const field of fields) {
-      if (typeof bar[field] !== 'number' || isNaN(bar[field] as number)) {
-        throw new Error(`AxonCharts: Invalid bar data. Field "${field}" must be a valid number.`);
+      if (typeof bar[field] !== 'number' || !Number.isFinite(bar[field] as number)) {
+        throw new Error(`AxonCharts: Invalid bar data. Field "${field}" must be a finite number.`);
       }
+    }
+    // Optional volume: absent/null allowed; when supplied it must be finite.
+    if (bar.volume != null && (typeof bar.volume !== 'number' || !Number.isFinite(bar.volume))) {
+      throw new Error('AxonCharts: Invalid bar data. Field "volume" must be a finite number.');
     }
   }
 

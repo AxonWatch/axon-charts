@@ -213,3 +213,20 @@ test('100 rollovers via fast path at maxBars do not drift or lose close events',
   assert.ok(Math.abs(edge - (chart.state.w - chart.state.axisWidth - chart.state.rightGap - 1)) < 1e-6);
   chart.destroy();
 });
+
+
+test('numeric validation rejects non-finite OHLC fields and invalid volume, allows absent volume', () => {
+  const bars = makeBars(5);
+  const chart = createChart({}, bars);
+  const base = { time: bars[4].time, open: 1, high: 2, low: 0.5, close: 1.5 };
+  for (const field of ['time', 'open', 'high', 'low', 'close']) {
+    assert.throws(() => chart.updateLastBar({ ...base, [field]: Infinity }), /finite number/, field);
+    assert.throws(() => chart.updateLastBar({ ...base, [field]: NaN }), /finite number/, field);
+  }
+  assert.throws(() => chart.updateLastBar({ ...base, volume: Infinity }), /volume/);
+  assert.throws(() => chart.updateLastBar({ ...base, volume: NaN }), /volume/);
+  assert.doesNotThrow(() => chart.updateLastBar({ ...base, volume: undefined }));
+  assert.doesNotThrow(() => chart.updateLastBar({ ...base, volume: null }));
+  assert.throws(() => chart.setData([{ ...base, time: 1, close: Infinity }]), /finite number/);
+  chart.destroy();
+});

@@ -174,6 +174,12 @@ ws.onmessage = (event) => {
 };
 ```
 
+## Data requirements
+
+- Bars require finite numeric `time`, `open`, `high`, `low`, `close`; `volume` is optional (absent/null allowed, otherwise must be finite). Non-finite values are rejected.
+- Supply bars in ascending, unique timestamp order. The library does not sort, deduplicate, merge overlapping history, or enforce OHLC relationships in this release — those are host responsibilities; strict validation is planned separately.
+- Live updates must be chronological: `updateLastBar()` / `updateLastBarFast()` update the current candle when the timestamp matches the last bar and append when any different timestamp arrives. `setData()` expects a complete ordered dataset; `prependData()` expects ordered bars older than the current first bar; `appendBar()` expects a completed bar later than the last bar.
+
 ## Initial History Loading
 
 Always load historical kline data before starting the tick stream:

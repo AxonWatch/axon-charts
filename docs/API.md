@@ -65,16 +65,23 @@ Appends a new completed bar to the end. Calls `ensureRightGapAndRoll()` for auto
 ```typescript
 chart.updateLastBar(bar: Bar): void
 ```
-Updates the last (current/live) bar. If the timestamp doesn't match the last bar, appends a new bar internally. Fires `onDataUpdate` callback.
+Updates the last (current/live) bar. If the timestamp differs from the last bar, appends a new bar internally (even when `data.maxBars` evicts the oldest bar). Candle transitions fire `onCandleClose(previousFinalizedCandle)` then `onDataUpdate([bar])`; same-candle updates fire only `onDataUpdate`. Does not use `appendBar()` internally twice — do not also append a candle that this method manages.
 
 ```typescript
 chart.updateLastBarFast(bar: Bar): void
 ```
 High-frequency tick update (10-1000 ticks/sec). Uses lightweight path:
 - Skips full buffer re-render — only re-draws the last candle in buffer
-- Skips grid/axis redraw unless price range expanded beyond 1.5% hysteresis
-- Falls back to full render on new candle (time advanced)
-- Uses a lighter render path than `updateLastBar()`. See `STREAMING.md` for details.
+- Skips grid/axis redraw unless price range expanded beyond 1.5% hysteresis (when it repaints, active sub-panes are restored too)
+- Falls back to full render on new candle (time advanced) and delivers `onCandleClose` then `onDataUpdate` exactly like `updateLastBar()`
+- Same-candle updates keep their pre-render `onDataUpdate` timing. See `STREAMING.md` for details.
+
+#### Data validation & ingestion assumptions
+
+- Required bar fields `time`, `open`, `high`, `low`, `close` must be **finite numbers** (non-finite values such as `NaN`/`Infinity` are rejected with a clear error). `volume` is optional: absent/`null` is allowed; when provided it must be a finite number.
+- Bars are expected in **ascending, unique timestamp order**. `getBarAtTime()` uses binary search and assumes this order.
+- `setData()` and `prependData()` expect chronological batches and do not sort, deduplicate, or merge overlapping history. `appendBar()` is for an explicitly completed bar with a later timestamp; `updateLastBar()`/`updateLastBarFast()` manage live candles (same timestamp updates; any different timestamp appends, so hosts must feed live updates chronologically).
+- OHLC consistency (`high >= low`, valid open/close ranges) and duplicate/overlap rejection are **not** enforced as defaults in this release — the library assumes well-formed market data from the host and defers stricter validation to a future major/minor. See `docs/STREAMING.md` for the complete contract.
 
 ```typescript
 chart.render(): void
