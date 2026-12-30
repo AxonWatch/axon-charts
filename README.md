@@ -6,15 +6,15 @@
   <img src="html/assets/images/axon_charts.png" alt="Axon Charts" width="600">
 </p>
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.8.0-green.svg)](package.json) [![Bundle Size](https://img.shields.io/badge/bundle%20size-50.1%20KB-brightgreen.svg)](dist/chart.js)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-1.8.0-green.svg)](package.json) [![Bundle Size](https://img.shields.io/badge/bundle%20size-50.3%20KB-brightgreen.svg)](dist/chart.js)
 
 ## Overview
 
 Axon Charts is a minimal-dependency candlestick charting library for modern web applications and AI agents. Built with a focus on:
 
-- **Performance** -- ~4ms first render, ~0.002ms tick updates, 50.1KB gzipped
+- **Performance** -- ~4ms first render, ~0.002ms tick updates, 50.3KB gzipped
 - **AI-First** -- Native LLM integration with structured context export and opt-in derived metrics
-- **Lightweight** -- Only 50.1KB gzipped (zero external dependencies)
+- **Lightweight** -- Only 50.3KB gzipped (zero external dependencies)
 - **Customizable** -- 167 configuration options across 26 categories
 - **Type-Safe** -- Full TypeScript support with zero tsc errors
 
@@ -256,7 +256,7 @@ interface Bar {
 | Crosshair draw | ~0.02ms |
 | Large dataset render (5000 bars) | ~1.4ms |
 | Series type render (500 bars) | ~0.3ms |
-| Bundle (gzipped) | 50.1KB |
+| Bundle (gzipped) | 50.3KB |
 | Memory (5000 bars) | <0.1MB |
 
 ## Development
