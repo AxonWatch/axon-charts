@@ -3,6 +3,7 @@ import { xToIndex, yToPrice, deriveVisibleStartIdx, indexToX } from '../utils/pr
 import { IChart, Bar } from '../types/index.js';
 import { PriceFormatter } from '../utils/formatter.js';
 import { getSubPaneStack } from '../utils/subPaneLayout.js';
+import { robustBarInterval } from '../utils/calticks.js';
 
 /**
  * Crosshair overlay with OHLC tooltip
@@ -149,9 +150,11 @@ export class Crosshair {
     if (bar) {
       displayTime = bar.time;
     } else if (data.length >= 2) {
-      // Virtual time from known bar interval — works for past and future areas
-      const interval = data[1].time - data[0].time;
-      displayTime = data[0].time + barIndex * interval;
+      // Virtual time from a robust median interval — extrapolate from the
+      // first bar for past areas and from the last bar for future areas.
+      const interval = robustBarInterval(data, LAYOUT.DEFAULT_TIME_INTERVAL);
+      if (barIndex < 0) displayTime = data[0].time + barIndex * interval;
+      else displayTime = data[data.length - 1].time + (barIndex - (data.length - 1)) * interval;
     } else if (data.length === 1) {
       displayTime = data[0].time;
     } else {

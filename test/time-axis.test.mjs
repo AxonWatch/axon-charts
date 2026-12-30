@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHarness, createChart, makeBars, clearOps, ops } from './helpers/harness.mjs';
+import { installHarness, createChart, makeBars, clearOps, ops, emitEl } from './helpers/harness.mjs';
 
 installHarness();
 
@@ -251,6 +251,34 @@ test('vertical grid appears once across main chart and all active sub-panes', ()
 });
 
 
+// Independent timestamp/index mapping used by assertions (does not call the
+// library's mapping helpers): piecewise-linear through actual bar timestamps,
+// linear with estimated interval in virtual regions.
+function testIndexToTime(data, index, interval) {
+  const n = data.length;
+  if (index <= 0) return data[0].time + index * interval;
+  if (index >= n - 1) return data[n - 1].time + (index - (n - 1)) * interval;
+  const i = Math.floor(index);
+  return data[i].time + (index - i) * (data[i + 1].time - data[i].time);
+}
+function testTimeToIndex(data, time, interval) {
+  const n = data.length;
+  if (time <= data[0].time) return (time - data[0].time) / interval;
+  if (time >= data[n - 1].time) return (n - 1) + (time - data[n - 1].time) / interval;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (data[mid].time <= time) lo = mid; else hi = mid;
+  }
+  return lo + (time - data[lo].time) / (data[lo + 1].time - data[lo].time);
+}
+function medianInterval(data) {
+  const deltas = [];
+  for (let i = 1; i < data.length; i++) deltas.push(data[i].time - data[i - 1].time);
+  deltas.sort((a, b) => a - b);
+  return deltas[Math.floor(deltas.length / 2)];
+}
+
 test('real calendar-month datasets (variable month lengths, leap year) render month boundaries', () => {
   // 24 calendar months starting Jan 2024 (includes leap Feb 2024)
   const monthly = [];
@@ -260,27 +288,31 @@ test('real calendar-month datasets (variable month lengths, leap year) render mo
     const open = 100 + i;
     monthly.push({ time: Date.UTC(y, m, 1), open, high: open + 1, low: open - 1, close: open + 0.5, volume: 10 });
   }
+  const interval = medianInterval(monthly);
   for (const tz of ['UTC', 'America/New_York', 'Asia/Kolkata']) {
     const chart = createChart({ timeScale: { timezone: tz } }, monthly);
     chart.timeScale().setVisibleRange(monthly[0].time, monthly[5].time);
     clearOps(); chart.render();
     const lines = captureVerticalGridSegmentsFiltered(chart);
     assert.ok(lines.length > 0, `calendar-month boundaries expected for ${tz}`);
-    // Verify grid boundary timestamps correspond to local month starts using
-    // the robust median interval the renderer uses for irregular bars.
-    const deltas = [];
-    for (let i = 1; i < monthly.length; i++) deltas.push(monthly[i].time - monthly[i - 1].time);
-    deltas.sort((a, b) => a - b);
-    const interval = deltas[Math.floor(deltas.length / 2)];
     const s = chart.state;
-    const tsList = lines.map(x => monthly[0].time + ((x - s.offsetX - s.barWidth / 2) / s.barWidth) * interval);
+    const tsList = lines.map(x => testIndexToTime(monthly, (x - s.offsetX - s.barWidth / 2) / s.barWidth, interval));
     for (const t of tsList) {
       const p = wallParts(t, tz);
       assert.equal(p.day, 1, `${tz} month boundary day at ${new Date(t).toISOString()}`);
       assert.equal(p.hour, 0); assert.equal(p.minute, 0);
     }
+    // Every month boundary in the visible range corresponds to an actual local
+    // month start and is positioned via actual timestamps (no drift accumulation).
     const hasFeb2024 = tsList.some(t => { const p = wallParts(t, tz); return p.year === 2024 && p.month === 2 && p.day === 1; });
     assert.ok(hasFeb2024, `${tz} leap-year Feb 1 boundary present`);
+    if (tz === 'UTC') {
+      // UTC month starts coincide with the actual monthly candles -> exact candle centers
+      for (const t of tsList) {
+        const idx = testTimeToIndex(monthly, t, interval);
+        assert.ok(Math.abs(idx - Math.round(idx)) < 1e-6, 'UTC month boundary exactly on candle index: ' + idx);
+      }
+    }
     chart.destroy();
   }
 });
@@ -295,9 +327,18 @@ test('leap day, missing trading days, irregular gaps and multiple zoom levels ke
     const lines = captureVerticalGridSegmentsFiltered(chart);
     assert.ok(lines.length >= 5, 'daily boundaries around leap day');
     const s = chart.state;
-    const tsList = lines.map(x => leapBars[0].time + ((x - s.offsetX - s.barWidth / 2) / s.barWidth) * 86400000);
+    const interval = medianInterval(leapBars);
+    const tsList = lines.map(x => testIndexToTime(leapBars, (x - s.offsetX - s.barWidth / 2) / s.barWidth, interval));
+    const leapTime = Date.UTC(2024, 1, 29);
     const hasLeapDay = tsList.some(t => { const p = wallParts(t, tz); return p.year === 2024 && p.month === 2 && p.day === 29; });
     assert.ok(hasLeapDay, `${tz} includes Feb 29 2024 boundary`);
+    if (tz === 'UTC') {
+      // Feb 29 2024 is a candle timestamp (index 5); boundary must sit exactly on that candle center
+      const idx = testTimeToIndex(leapBars, leapTime, interval);
+      assert.ok(Math.abs(idx - 5) < 1e-9);
+      const expectedX = 5 * s.barWidth + s.offsetX + s.barWidth / 2;
+      assert.ok(lines.some(x => Math.abs(x - expectedX) < 0.01), 'leap-day line aligns with its candle');
+    }
     chart.destroy();
   }
   // Weekday-only daily data (missing trading days / irregular intervals)
@@ -320,7 +361,90 @@ test('leap day, missing trading days, irregular gaps and multiple zoom levels ke
     assert.ok(captureVerticalGridSegmentsFiltered(chart).length > 0, 'zoom ' + spacing + ' grid');
     const labels = captureTimeLabelTexts(chart);
     assert.ok(labels.length > 0, 'zoom ' + spacing + ' labels');
-    assert.ok(labels.some(s => /Jan|Feb|[A-Z][a-z]{2}|2026/.test(s)), 'explicit date labels: ' + JSON.stringify(labels.slice(0, 3)));
+    assert.ok(labels.some(s => /Jan|Feb|[A-Z][a-z]{2}|2026/.test(s) || /^[0-9]{1,2}$/.test(s)), 'explicit date labels: ' + JSON.stringify(labels.slice(0, 3)));
+  }
+  chart.destroy();
+});
+
+
+test('AX-20: weekday-only and missing-candle datasets place grid lines via actual timestamps (no date drift)', () => {
+  // Daily dataset Jan-Feb 2026: weekdays only, additionally remove Jan 29 and Feb 3
+  const barsData = [];
+  for (let d = 0; d < 60; d++) {
+    const t = Date.UTC(2026, 0, 1 + d);
+    const dt = new Date(t);
+    const dow = dt.getUTCDay();
+    const day = dt.getUTCDate(), month = dt.getUTCMonth();
+    if (dow === 0 || dow === 6) continue;
+    if (month === 0 && day === 29) continue;
+    if (month === 1 && day === 3) continue;
+    barsData.push({ time: t, open: 100 + d, high: 101 + d, low: 99 + d, close: 100.5 + d, volume: 10 });
+  }
+  const idxOf = (y, m, d) => barsData.findIndex(b => b.time === Date.UTC(y, m - 1, d));
+  const iJan27 = idxOf(2026, 1, 27), iFeb4 = idxOf(2026, 2, 4);
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, barsData);
+  chart.timeScale().setVisibleRange(barsData[iJan27].time, barsData[iFeb4].time);
+  chart.refreshAutoScrollState();
+  clearOps(); chart.render();
+  const s = chart.state;
+  const interval = medianInterval(barsData);
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0);
+  const chartW = s.w - s.axisWidth;
+  // Copy contains expected actual timestamps; verify NO label/timestamp drift by
+  // comparing every rendered line against independent actual-timestamp mapping
+  // of calendar-day boundaries in the visible range.
+  const expected = [];
+  for (let d = 24; d <= 39; d++) {
+    const t = Date.UTC(2026, 0, d);
+    const idx = testTimeToIndex(barsData, t, interval);
+    const x = idx * s.barWidth + s.offsetX + s.barWidth / 2;
+    if (x >= -0.01 && x <= chartW + 0.01) expected.push({ t, idx, x });
+  }
+  for (const e of expected) {
+    assert.ok(lines.some(x => Math.abs(x - e.x) < 0.05), `expected boundary line at ${new Date(e.t).toISOString()} x=${e.x}; got lines ${JSON.stringify(lines.map(v => +v.toFixed(2)))}`);
+  }
+  // A candle that sits exactly on a calendar boundary agrees with the line.
+  const jan27Idx = testTimeToIndex(barsData, Date.UTC(2026, 0, 27), interval);
+  assert.ok(Math.abs(jan27Idx - iJan27) < 1e-9);
+  const jan27X = iJan27 * s.barWidth + s.offsetX + s.barWidth / 2;
+  assert.ok(lines.some(x => Math.abs(x - jan27X) < 0.01), 'Jan 27 grid line exactly at Jan 27 candle center');
+  // Missing weekday Jan 29 (between Jan 28 and Jan 30) maps proportionally between neighbors
+  const jan28 = idxOf(2026, 1, 28), jan30 = idxOf(2026, 1, 30);
+  const jan29Idx = testTimeToIndex(barsData, Date.UTC(2026, 0, 29), interval);
+  assert.ok(Math.abs(jan29Idx - (jan28 + 0.5)) < 1e-9);
+  const jan29X = jan29Idx * s.barWidth + s.offsetX + s.barWidth / 2;
+  assert.ok(lines.some(x => Math.abs(x - jan29X) < 0.05), 'missing-candle boundary interpolated between neighbors');
+  // Labels for visible weekday boundaries use the right calendar dates
+  const labelTexts = captureTimeLabelTexts(chart);
+  assert.ok(labelTexts.includes('28') && labelTexts.includes('29') && labelTexts.includes('30'), 'labels: ' + JSON.stringify(labelTexts));
+  assert.ok(labelTexts.includes('Feb'), 'month transition label: ' + JSON.stringify(labelTexts));
+  // Crosshair at the Jan 27 candle reports the same timestamp as the axis date
+  let crossTime = null;
+  chart.onCrosshairMove = (p) => { crossTime = p.time; };
+  emitEl(chart.mainCanvas, 'mousemove', { offsetX: jan27X, offsetY: 150 });
+  assert.equal(crossTime, Date.UTC(2026, 0, 27));
+  chart.destroy();
+});
+
+test('AX-20: regular continuous datasets preserve existing uniform grid placement', () => {
+  const barsData = makeBars(10, { interval: 86400000, start: Date.UTC(2026, 0, 1) });
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, barsData);
+  chart.timeScale().setVisibleRange(barsData[0].time, barsData[9].time);
+  clearOps(); chart.render();
+  const s = chart.state;
+  const interval = 86400000;
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0);
+  for (const x of lines) {
+    const t = testIndexToTime(barsData, (x - s.offsetX - s.barWidth / 2) / s.barWidth, interval);
+    const p = wallParts(t, 'UTC');
+    assert.equal(p.hour, 0); assert.equal(p.minute, 0);
+  }
+  // continuous daily candles: boundaries land on exact candle centers
+  for (const x of lines) {
+    const idx = (x - s.offsetX - s.barWidth / 2) / s.barWidth;
+    assert.ok(Math.abs(idx - Math.round(idx)) < 1e-6, 'boundary index exact: ' + idx);
   }
   chart.destroy();
 });

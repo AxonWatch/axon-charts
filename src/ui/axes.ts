@@ -2,6 +2,7 @@ import { niceTicks } from '../utils/math.js';
 import { LAYOUT } from '../core/layout.js';
 import { PriceFormatter } from '../utils/formatter.js';
 import { chooseCalendarStep, calendarBoundaries, robustBarInterval } from '../utils/calticks.js';
+import { indexToTime, timeToIndex } from '../utils/timeMapping.js';
 import { priceToY, yToPrice, deriveVisibleStartIdx, indexToX, xToIndex } from '../utils/projection.js';
 import { IChart } from '../types/index.js';
 
@@ -129,11 +130,13 @@ export class Axes {
       ctx.setLineDash([]);
     }
 
-    // 5. Virtual time range for full-width coverage (incl. empty zones)
+    // 5. Virtual time range for full-width coverage (incl. empty zones).
+    // Time/index conversion maps through ACTUAL supplied timestamps inside
+    // the dataset and uses the estimated interval only in virtual regions.
     const firstGridIdx = Math.ceil((-offsetX - 100) / barWidth);
     const lastGridIdx = Math.floor((chartWidth - offsetX + 100) / barWidth);
-    const firstVirtualTime = data[0].time + (firstGridIdx * interval);
-    const lastVirtualTime = data[0].time + (lastGridIdx * interval);
+    const firstVirtualTime = indexToTime(data, firstGridIdx, interval);
+    const lastVirtualTime = indexToTime(data, lastGridIdx, interval);
 
     // 6. Calendar-anchored step: boundaries land on local midnight (intraday)
     //    or local month starts (daily/weekly/monthly cadence).
@@ -150,7 +153,7 @@ export class Axes {
     //    labels at boundaries that survive spacing/overlap suppression.
     let prevBoundaryTime: number | null = null;
     for (const t of calendarBoundaries(firstVirtualTime, lastVirtualTime, step, tz)) {
-      const x = indexToX((t - data[0].time) / interval, this.chart.state);
+      const x = indexToX(timeToIndex(data, t, interval), this.chart.state);
       if (x < -100 || x > chartWidth + 100) { prevBoundaryTime = t; continue; }
       if (x >= 0 && x <= chartWidth) {
         if (drawVertLines) {
