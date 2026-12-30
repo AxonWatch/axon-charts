@@ -2032,7 +2032,7 @@ export class Chart {
     return {
       version: '1.1.0',
       options: deepClone(this.options),
-      data: [...this.dataManager.data],
+      data: deepClone(this.dataManager.data),
       referencePrice: this.state.referencePrice,
       priceScaleMode: this.state.priceScaleMode,
       reverse: this.state.reverse,
@@ -2042,7 +2042,7 @@ export class Chart {
         priceScale: this.state.priceScale,
         priceOffset: this.state.priceOffset
       },
-      drawings: [...this._drawings],
+      drawings: deepClone(this._drawings),
       overlays: overlaySnapshots
     };
   }
