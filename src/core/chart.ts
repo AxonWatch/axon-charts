@@ -853,25 +853,32 @@ export class Chart {
     }
 
     // Viewing historical data: preserve visible timestamps while they
-    // remain in the retained dataset. Once every bar that was visible has
-    // been evicted, fall back to the earliest retained candles (bounded by
-    // the existing navigation clamp) instead of shifting the viewport
-    // forever into the empty future.
+    // remain in the retained dataset, but settle at the earliest supported
+    // historical boundary instead of contracting/resetting repeatedly.
     if (evicted > 0) {
       const offsetBefore = this.state.offsetX;
-      const lastVisibleOld = Math.min(
-        previousLength - 1,
-        Math.floor((chartAreaWidth - 1 - offsetBefore) / barWidth)
-      );
-      if (lastVisibleOld >= 0 && evicted <= lastVisibleOld) {
-        this.state.offsetX = offsetBefore + evicted * barWidth;
-      } else if (lastVisibleOld >= 0) {
-        // All previously visible retained timestamps were evicted:
-        // show the earliest available data, respecting viewport limits.
-        this.state.offsetX = clampOffsetX(0, barWidth, newLength, w, rightGap, axisWidth);
+      // Earliest boundary allowed by the existing navigation clamp (0 for
+      // long datasets; right-aligned min offset when data fits the view).
+      const boundaryOffset = clampOffsetX(0, barWidth, newLength, w, rightGap, axisWidth);
+      if (offsetBefore < boundaryOffset) {
+        const lastVisibleOld = Math.min(
+          previousLength - 1,
+          Math.floor((chartAreaWidth - 1 - offsetBefore) / barWidth)
+        );
+        if (lastVisibleOld >= 0) {
+          // Preserve timestamps while possible, but never auto-create an
+          // empty region before the earliest retained bar: clamp to the
+          // stable historical boundary once displacement would pass it.
+          const candidate = offsetBefore + evicted * barWidth;
+          this.state.offsetX = Math.min(candidate, boundaryOffset);
+        }
+        // If the viewport showed no data at all (virtual future region),
+        // leave its offset unchanged so eviction cannot move it.
       }
-      // If the viewport showed no data at all (virtual future region),
-      // leave its offset unchanged so eviction cannot push it further.
+      // offsetBefore >= boundaryOffset: already at (or intentionally right
+      // of) the earliest historical boundary — keep the user's position.
+      // This makes the fallback stable: subsequent evictions keep the same
+      // anchored view instead of contracting to one candle then resetting.
     }
   }
 

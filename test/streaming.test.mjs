@@ -248,12 +248,17 @@ test('AX-16: historical viewport stays valid across long eviction runs (standard
   const maxBars = 100;
   const checkpoints = [10, 20, 50, 60, 100, 110, 500];
   const methods = ['updateLastBar', 'updateLastBarFast', 'appendBar'];
+  const visibleRanges = [{ from: 20, to: 50 }, { from: 20, to: 80 }];
+  const observedWidths = new Set();
   for (const method of methods) {
-    for (const bw of [11, 24]) {
+    for (let wi = 0; wi < visibleRanges.length; wi++) {
+      const vr = visibleRanges[wi];
+      const bw = wi;
       const bars = makeBars(maxBars);
-      const chart = createChart({ data: { maxBars, autoCleanup: true }, timeScale: { barSpacing: bw } }, bars);
-      chart.timeScale().setVisibleRange(bars[20].time, bars[50].time);
+      const chart = createChart({ data: { maxBars, autoCleanup: true } }, bars);
+      chart.timeScale().setVisibleRange(bars[vr.from].time, bars[vr.to].time);
       chart.refreshAutoScrollState();
+      observedWidths.add(chart.timeScale().getBarSpacing().toFixed(3));
       assert.equal(chart.isAutoScrolling(), false, `${method}/${bw}: pinned`);
       let last = bars[bars.length - 1];
       let next = 0;
@@ -283,6 +288,7 @@ test('AX-16: historical viewport stays valid across long eviction runs (standard
       chart.destroy();
     }
   }
+  assert.equal(observedWidths.size, 2, 'test exercised two genuinely different effective candle widths: ' + [...observedWidths]);
 });
 
 test('AX-16: historical viewport with retention smaller than visible capacity and autoScroll disabled', () => {
@@ -355,4 +361,64 @@ test('retention limit of one bar and autoCleanup disabled streaming', () => {
     assertValidViewport(chart, 'autoCleanupOff');
     chart.destroy();
   }
+});
+
+
+test('AX-19: historical viewport settles at a stable oldest boundary without contraction/reset cycles', () => {
+  const maxBars = 100;
+  const bars = makeBars(maxBars);
+  const chart = createChart({ data: { maxBars, autoCleanup: true } }, bars);
+  chart.timeScale().setVisibleRange(bars[20].time, bars[50].time);
+  chart.refreshAutoScrollState();
+  assert.equal(chart.isAutoScrolling(), false);
+  const zoom = chart.state.barWidth;
+  let last = bars[bars.length - 1];
+  let stableOffset = null;
+  let stableSpan = null;
+  const spans = [];
+  for (let i = 1; i <= 200; i++) {
+    last = nextBar(last, 700 + i);
+    chart.updateLastBar(last);
+    assertValidViewport(chart, 'AX19/' + i);
+    assert.equal(chart.state.barWidth, zoom, 'zoom unchanged at ' + i);
+    assert.equal(chart.isAutoScrolling(), false, 'stays non-following');
+    const r = chart.getContext().viewport.visibleRange;
+    const span = r.toIndex - r.fromIndex + 1;
+    spans.push(span);
+    if (stableOffset === null && chart.state.offsetX >= 0) {
+      stableOffset = chart.state.offsetX;
+      stableSpan = span;
+    }
+    if (stableOffset !== null) {
+      assert.equal(chart.state.offsetX, stableOffset, 'no displacement after boundary at eviction ' + i);
+      assert.equal(span, stableSpan, 'no contraction/reset cycle at eviction ' + i);
+    }
+  }
+  assert.ok(stableOffset !== null, 'reached stable historical boundary');
+  assert.ok(stableSpan >= 30, 'stable populated viewport: ' + stableSpan);
+  // Return to latest still works
+  chart.scrollToLatest();
+  assert.equal(chart.isAutoScrolling(), true);
+  assert.equal(chart.getContext().viewport.visibleRange.toTime, chart.getData()[chart.getData().length - 1].time);
+  chart.destroy();
+});
+
+test('AX-19: intentional empty-region navigation is preserved on eviction', () => {
+  const maxBars = 100;
+  const bars = makeBars(maxBars);
+  const chart = createChart({ data: { maxBars, autoCleanup: true } }, bars);
+  chart.timeScale().setVisibleRange(bars[20].time, bars[50].time);
+  chart.refreshAutoScrollState();
+  // Intentionally pan right so an empty region exists left of the earliest bar
+  const boundary = 0;
+  chart.state.offsetX = boundary + 120;
+  const offset = chart.state.offsetX;
+  let last = bars[bars.length - 1];
+  for (let i = 0; i < 5; i++) {
+    last = nextBar(last, 800 + i);
+    chart.updateLastBar(last);
+    assert.equal(chart.state.offsetX, offset, 'intentional offset preserved');
+    assertValidViewport(chart, 'AX19-intentional/' + i);
+  }
+  chart.destroy();
 });
