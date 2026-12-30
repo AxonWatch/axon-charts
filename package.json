@@ -33,7 +33,8 @@
     "pretest": "node scripts/ensure-build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser-smoke.mjs",
-    "dev:serve": "node scripts/dev-server.mjs"
+    "dev:serve": "node scripts/dev-server.mjs",
+    "verify:release": "node scripts/verify-release.mjs"
   },
   "keywords": [
     "candlestick",

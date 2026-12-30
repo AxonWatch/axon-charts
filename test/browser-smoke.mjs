@@ -262,6 +262,70 @@ function groupColumns(cols) {
     }
     chart5.destroy();
 
+    // ---- Detailed visual scenarios at DPR 2 (backing store scale) ----
+    const div6 = addDiv(400, 200);
+    const chart6 = AxonCharts.createChart(div6, {
+      devicePixelRatio: 2,
+      context: { exposeData: true },
+      layout: { background: '#000000' },
+      grid: { show: false },
+      series: { upColor: '#00ff00', downColor: '#ff0000' },
+      volume: { upColor: '#ffff00', downColor: '#00ffff' },
+      rsi: { color: '#aa00ff' }
+    });
+    chart6.setData(bars(200, 60000, Date.UTC(2026, 0, 1)));
+    chart6.resize(400, 200); chart6.scrollToLatest();
+    await raf();
+    chart6.setOptions({ volume: { show: true } });
+    await raf();
+    function dpr2Metrics() {
+      const s = chart6.state, d = 2;
+      const chartW = (s.w - s.axisWidth) * d;
+      const bottomEdge = (s.h - s.bottomMargin) * d;
+      const info = chart6.getContext();
+      const eff = ((info.subPanes && info.subPanes.volume && info.subPanes.volume.effectiveHeightPercent) || 0) * s.h * d;
+      const volTop = s.chartBottom * d, volBottom = volTop + eff;
+      const img = readCanvas(chart6.bgCanvas);
+      return {
+        pane: count(img, volColor, 0, volTop, chartW, volBottom),
+        main: count(img, volColor, 0, s.topMargin * d, chartW, s.chartBottom * d),
+        beyond: count(img, volColor, 0, volBottom + 2, chartW, bottomEdge),
+        idxVol: count(img, (r, g, b) => r > 120 && b > 150 && g < 100, 0, volTop, chartW, volBottom)
+      };
+    }
+    let m6 = dpr2Metrics();
+    if (m6.pane < 50 || m6.main !== 0 || m6.beyond !== 0) throw new Error('DPR2 volume placement invalid: ' + JSON.stringify(m6));
+    const before6 = m6.pane;
+    const last6 = { ...bars(200, 60000, Date.UTC(2026, 0, 1))[199] };
+    chart6.updateLastBarFast({ ...last6, close: last6.close + 5, high: last6.high + 5 });
+    await raf();
+    m6 = dpr2Metrics();
+    if (m6.pane < Math.max(50, before6 * 0.8) || m6.main !== 0 || m6.beyond !== 0) throw new Error('DPR2 volume restoration failed: ' + JSON.stringify({ before6, m6 }));
+    chart6.destroy();
+
+    const div7 = addDiv(400, 200);
+    const chart7 = AxonCharts.createChart(div7, {
+      devicePixelRatio: 2,
+      layout: { background: '#000000', textColor: '#ff0000' },
+      grid: { show: true, vertLines: { show: true, color: '#00ff00', width: 2 }, horzLines: { color: '#333333' } },
+      timeScale: { timezone: 'America/New_York' }
+    });
+    chart7.setData(bars(200, 86400000, Date.UTC(2025, 5, 1)));
+    chart7.resize(400, 200); chart7.scrollToLatest();
+    await raf(); await raf();
+    const s7 = chart7.state;
+    const img7 = readCanvas(chart7.bgCanvas);
+    const chartW7 = (s7.w - s7.axisWidth) * 2;
+    const bottomEdge7 = (s7.h - s7.bottomMargin) * 2;
+    const cols7 = [];
+    for (let x = 0; x < chartW7; x++) {
+      if (count(img7, greenPx, x, s7.topMargin * 2, x + 1, s7.chartBottom * 2) > 20) cols7.push(x);
+    }
+    const centers7 = groupColumns(cols7);
+    const labels7 = count(img7, redPx, 0, bottomEdge7 + 1, chartW7, s7.h * 2);
+    if (centers7.length < 1 || labels7 < 20) throw new Error('DPR2 daily grid/labels missing: lines=' + centers7.length + ' labels=' + labels7);
+    chart7.destroy();
+
     window.__SMOKE__.result = {
       ok: true, dims, nonZero, dpr2: true,
       volumeFrames: framesLog,
@@ -269,7 +333,7 @@ function groupColumns(cols) {
       afterTickFrames,
       budget: budget.mainChartPercent,
       dailyGridLines: gridCenters.length, dailyLabelPixels: labelPixels,
-      alignedMainLines: mainCenters.length, misalignedPaneColumns: 0
+      alignedMainLines: mainCenters.length, misalignedPaneColumns: 0, dpr2Volume: m6.pane, dpr2GridLines: centers7.length, dpr2LabelPixels: labels7
     };
     window.__SMOKE__.ready = true;
   } catch (e) {

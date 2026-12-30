@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathRoot } from './helpers/harness.mjs';
 
 const root = pathRoot;
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+import { verifyRelease } from '../scripts/verify-release.mjs';
 
 test('package metadata and entry points', () => {
   assert.equal(pkg.name, 'axon-charts');
@@ -105,4 +107,33 @@ test('generated declarations compile for a strict TypeScript consumer (AX-18)', 
   // The DataManager return type must remain void in the published declarations.
   const dts = fs.readFileSync(path.join(root, 'dist/core/data.d.ts'), 'utf8');
   assert.match(dts, /updateLastBar\(bar: Bar\): void;/);
+});
+
+
+test('strict release verification requires exact agreement across all version surfaces', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axon-release-'));
+  const write = (rel, content) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
+  const v = '9.9.9';
+  write('package.json', JSON.stringify({ name: 'axon-charts', version: v }));
+  write('package-lock.json', JSON.stringify({ version: v, packages: { '': { version: v } } }));
+  write('README.md', `badge version-${v}-green`);
+  write('docs/API.md', `# API Reference — Axon Charts v${v}\nversion: '${v}'`);
+  write('docs/SETTINGS.md', `# Settings Reference — Axon Charts v${v}`);
+  write('docs/LLM.md', `"version": "${v}"`);
+  write('html/demo.html', `<div>v${v}</div><script src="https://unpkg.com/axon-charts@${v}/dist/chart.js"></script>`);
+  write('html/docs.html', `<div class="version">v${v}</div>`);
+  write('html/index.html', `<div>v${v}</div><script src="https://unpkg.com/axon-charts@${v}/dist/chart.js"></script>`);
+  write('html/examples.html', `<script src="https://unpkg.com/axon-charts@${v}/dist/chart.js"></script>`);
+  write('html/bench.html', `<script src="https://unpkg.com/axon-charts@${v}/dist/chart.js"></script>`);
+  for (const f of ['chart.js', 'chart.esm.js', 'chart.cjs']) write('dist/' + f, `// Axon Charts v${v}\nversion:"${v}"`);
+  write('CHANGELOG.md', `## [${v}] - 2026-01-01\n`);
+  assert.deepEqual(verifyRelease(dir), []);
+  // Exact agreement is required once release is finalized (not the intermediate bump state)
+  write('README.md', 'badge version-9.9.8-green');
+  const errors = verifyRelease(dir);
+  assert.ok(errors.some(e => e.includes('README version badge')), JSON.stringify(errors));
+  write('README.md', `badge version-${v}-green`);
+  write('CHANGELOG.md', `## [${v}] - UNRELEASED\n`);
+  assert.ok(verifyRelease(dir).some(e => e.includes('CHANGELOG')));
+  fs.rmSync(dir, { recursive: true, force: true });
 });
