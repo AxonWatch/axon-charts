@@ -63,3 +63,17 @@ test('npm pack contents include distribution files and NOTICE, exclude dev files
     assert.ok(!f.endsWith('.png') || f.startsWith('dist/'), `artifact leaked: ${f}`);
   }
 });
+
+
+test('generated declarations compile for a strict TypeScript consumer (AX-18)', () => {
+  const tsc = path.join(root, 'node_modules', '.bin', 'tsc');
+  const r = spawnSync(tsc, [
+    '--noEmit', '--strict', '--skipLibCheck',
+    '--moduleResolution', 'bundler', '--module', 'ES2020', '--target', 'ES2020',
+    '--lib', 'ES2020,DOM', 'test/types-consumer.ts'
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  // The DataManager return type must remain void in the published declarations.
+  const dts = fs.readFileSync(path.join(root, 'dist/core/data.d.ts'), 'utf8');
+  assert.match(dts, /updateLastBar\(bar: Bar\): void;/);
+});

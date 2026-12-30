@@ -852,9 +852,26 @@ export class Chart {
       return;
     }
 
-    // Viewing historical data: preserve visible timestamps where available.
-    if (evicted > 0 && previousLength - evicted > 0) {
-      this.state.offsetX += evicted * barWidth;
+    // Viewing historical data: preserve visible timestamps while they
+    // remain in the retained dataset. Once every bar that was visible has
+    // been evicted, fall back to the earliest retained candles (bounded by
+    // the existing navigation clamp) instead of shifting the viewport
+    // forever into the empty future.
+    if (evicted > 0) {
+      const offsetBefore = this.state.offsetX;
+      const lastVisibleOld = Math.min(
+        previousLength - 1,
+        Math.floor((chartAreaWidth - 1 - offsetBefore) / barWidth)
+      );
+      if (lastVisibleOld >= 0 && evicted <= lastVisibleOld) {
+        this.state.offsetX = offsetBefore + evicted * barWidth;
+      } else if (lastVisibleOld >= 0) {
+        // All previously visible retained timestamps were evicted:
+        // show the earliest available data, respecting viewport limits.
+        this.state.offsetX = clampOffsetX(0, barWidth, newLength, w, rightGap, axisWidth);
+      }
+      // If the viewport showed no data at all (virtual future region),
+      // leave its offset unchanged so eviction cannot push it further.
     }
   }
 
@@ -998,7 +1015,11 @@ export class Chart {
     // version of the previous candle — its O/H/L/C/volume are final.
     const closingBar = previousLength > 0 ? this.dataManager.data[previousLength - 1] : null;
     this.validateBar(bar);
-    const outcome = this.dataManager.updateLastBar(bar);
+    // Derive the mutation outcome from pre-mutation state (independent of
+    // dataset length, which stays constant when maxBars evicts an old bar).
+    const outcome: 'initialized' | 'updated' | 'appended' =
+      previousLength === 0 ? 'initialized' : (bar.time === (closingBar as Bar).time ? 'updated' : 'appended');
+    this.dataManager.updateLastBar(bar);
     this.applyAppendedBarViewport(outcome, previousLength);
 
     // A candle just closed — notify listeners with the finalized bar.
@@ -1026,7 +1047,9 @@ export class Chart {
     // See updateLastBar() for rationale.
     const closingBar = previousLength > 0 ? this.dataManager.data[previousLength - 1] : null;
     this.validateBar(bar);
-    const outcome = this.dataManager.updateLastBar(bar);
+    const outcome: 'initialized' | 'updated' | 'appended' =
+      previousLength === 0 ? 'initialized' : (bar.time === (closingBar as Bar).time ? 'updated' : 'appended');
+    this.dataManager.updateLastBar(bar);
 
     // New candle (or first live bar): full render handles buffer boundary,
     // auto-scroll and axis updates. Candle lifecycle is derived from the

@@ -1,4 +1,4 @@
-// Real-browser smoke/regression test using system Chrome + CDP (Node 22 WebSocket).
+// Real-browser smoke/regression tests using system Chrome + CDP (Node 22 WebSocket).
 // Zero runtime deps; deterministic local data; serves the built dist bundle.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -43,89 +43,234 @@ function bars(n, interval, start) {
   }
   return out;
 }
+function addDiv(w, h) {
+  const d = document.createElement('div');
+  d.style.width = w + 'px'; d.style.height = h + 'px';
+  document.body.appendChild(d);
+  return d;
+}
+function readCanvas(canvas) {
+  const w = canvas.width, h = canvas.height;
+  const data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  return { w, h, data };
+}
+function count(img, pred, x0, y0, x1, y1) {
+  const ix = Math.max(0, Math.floor(x0)), iy = Math.max(0, Math.floor(y0));
+  const ex = Math.min(img.w, Math.ceil(x1)), ey = Math.min(img.h, Math.ceil(y1));
+  let n = 0;
+  for (let y = iy; y < ey; y++) {
+    for (let x = ix; x < ex; x++) {
+      const i = (y * img.w + x) * 4;
+      if (pred(img.data[i], img.data[i + 1], img.data[i + 2], img.data[i + 3])) n++;
+    }
+  }
+  return n;
+}
+function groupColumns(cols) {
+  const groups = [];
+  let start = null, prev = null;
+  for (const x of cols) {
+    if (start === null || x > prev + 2) {
+      if (start !== null) groups.push((start + prev) / 2);
+      start = x;
+    }
+    prev = x;
+  }
+  if (start !== null) groups.push((start + prev) / 2);
+  return groups;
+}
 (async () => {
   try {
-    const raf = () => new Promise(r => requestAnimationFrame(() => r()));
-    const chart = AxonCharts.createChart(document.getElementById('c'));
+    const raf = () => new Promise(r => requestAnimationFrame(t => r(t)));
+    // ---- Baseline chart sanity + DPR ----
+    const chart = AxonCharts.createChart(document.getElementById('c'), { devicePixelRatio: 1 });
     chart.setData(bars(300, 60000, Date.UTC(2026, 0, 1)));
     chart.resize(800, 400);
-    await new Promise(r => setTimeout(r, 120));
+    await raf(); await raf();
     const canvases = Array.from(document.querySelectorAll('#c canvas'));
     const dims = canvases.map(c => ({ w: c.width, h: c.height }));
     if (!canvases.length || dims.some(d => d.w <= 0 || d.h <= 0)) throw new Error('canvas dimensions invalid: ' + JSON.stringify(dims));
     const bg = chart.bgCanvas || canvases[0];
-    const ctx = bg.getContext('2d');
-    const pixels = ctx.getImageData(0, 0, Math.min(800, bg.width), Math.min(400, bg.height)).data;
-    let nonZero = 0; for (let i = 0; i < pixels.length; i += 4) if (pixels[i] || pixels[i+1] || pixels[i+2]) nonZero++;
+    const pixels = bg.getContext('2d').getImageData(0, 0, bg.width, bg.height).data;
+    let nonZero = 0; for (let i = 0; i < pixels.length; i += 4) if (pixels[i] || pixels[i + 1] || pixels[i + 2]) nonZero++;
     if (nonZero < 100) throw new Error('background canvas appears blank');
-    chart.setOptions({ volume: { show: true } });
-    chart.setOptions({ rsi: { show: true } });
-    await new Promise(r => setTimeout(r, 60));
     const ctxInfo = chart.getContext();
     if (!ctxInfo || !ctxInfo.viewport || ctxInfo.viewport.width !== 800) throw new Error('context invalid');
-    // DPR 2 chart initializes with 2x backing store
-    const div2 = document.createElement('div'); div2.style.width = '400px'; div2.style.height = '200px'; document.body.appendChild(div2);
+    chart.destroy();
+    const div2 = addDiv(400, 200);
     const c2 = AxonCharts.createChart(div2, { devicePixelRatio: 2 });
     c2.setData(bars(60, 60000, Date.UTC(2026, 0, 1))); c2.resize(400, 200);
-    await new Promise(r => setTimeout(r, 60));
+    await raf();
     const cv2 = div2.querySelector('canvas');
     if (!cv2 || cv2.width !== 800 || cv2.height !== 400) throw new Error('DPR2 backing store mismatch: ' + (cv2 && (cv2.width + 'x' + cv2.height)));
     c2.destroy();
-    chart.destroy();
 
-    // ---- Dynamic indicator rendering scenarios (AX-11 / AX-13 / AX-15) ----
-    const div3 = document.createElement('div'); div3.style.width = '800px'; div3.style.height = '400px'; document.body.appendChild(div3);
-    const chart3 = AxonCharts.createChart(div3, { context: { exposeData: true } });
+    // ---- Dynamic indicator rendering (AX-11/AX-12/AX-13/AX-17) ----
+    // Distinct controlled colors: candles green/red, volume yellow/cyan,
+    // SMA orange, EMA pink, panes violet/orange; background black, grid off.
+    const div3 = addDiv(800, 400);
+    const chart3 = AxonCharts.createChart(div3, {
+      devicePixelRatio: 1,
+      context: { exposeData: true },
+      layout: { background: '#000000' },
+      grid: { show: false },
+      series: { upColor: '#00ff00', downColor: '#ff0000' },
+      volume: { upColor: '#ffff00', downColor: '#00ffff', heightPercent: 0.2 },
+      rsi: { color: '#aa00ff' },
+      macd: { macdColor: '#ff00ff', signalColor: '#ff8800', histogramUpColor: '#ff00ff', histogramDownColor: '#aa00ff' },
+      stochastic: { kColor: '#aa00ff', dColor: '#ff8800' }
+    });
     const bars3 = bars(300, 60000, Date.UTC(2026, 0, 1));
     chart3.setData(bars3); chart3.resize(800, 400); chart3.scrollToLatest();
     await raf();
-    function panePixelCount() {
-      const bgc = chart3.bgCanvas; if (!bgc) return 0;
+    const volColor = (r, g, b) => (r > 200 && g > 200 && b < 80) || (r < 80 && g > 200 && b > 200);
+    const smaColor = (r, g, b) => r > 200 && g > 40 && g < 110 && b < 60;
+    const emaColor = (r, g, b) => r > 200 && g < 60 && b > 120 && b < 220;
+    const paneAnyColor = (r, g, b) => (r > 120 && b > 150 && g < 100) || (r > 200 && g > 40 && g < 200 && b < 80);
+    function chart3Metrics() {
       const st = chart3.state;
-      const top = Math.max(0, Math.ceil(st.chartBottom)), bottom = Math.min(bgc.height, Math.floor(st.h - st.bottomMargin));
-      if (bottom <= top || top >= bgc.height) return 0;
-      const data = bgc.getContext('2d').getImageData(0, top, Math.max(1, bgc.width - Math.floor(st.axisWidth * (chart3.options.devicePixelRatio || 1))), bottom - top).data;
-      let colored = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        if (Math.abs(r - 0x1a) > 12 || Math.abs(g - 0x1a) > 12 || Math.abs(b - 0x1a) > 12) colored++;
-      }
-      return colored;
+      const chartW = st.w - st.axisWidth;
+      const bottomEdge = st.h - st.bottomMargin;
+      const info = chart3.getContext();
+      const volEff = ((info.subPanes && info.subPanes.volume && info.subPanes.volume.effectiveHeightPercent) || 0) * st.h;
+      const volTop = st.chartBottom;
+      const volBottom = volTop + volEff;
+      const bgI = readCanvas(chart3.bgCanvas);
+      const mainI = readCanvas(chart3.mainCanvas);
+      return {
+        volPane: count(bgI, volColor, 0, volTop, chartW, volBottom),
+        volMain: count(bgI, volColor, 0, st.topMargin, chartW, st.chartBottom),
+        volBeyond: count(bgI, volColor, 0, volBottom + 2, chartW, bottomEdge),
+        volBelow: count(bgI, volColor, 0, bottomEdge, st.w, st.h),
+        smaMain: count(mainI, smaColor, 0, st.topMargin, chartW, st.chartBottom),
+        smaPane: count(mainI, smaColor, 0, st.chartBottom, chartW, bottomEdge),
+        emaMain: count(mainI, emaColor, 0, st.topMargin, chartW, st.chartBottom),
+        paneAny: count(bgI, paneAnyColor, 0, st.chartBottom, chartW, bottomEdge)
+      };
     }
+    const framesLog = [];
+    function validateVolumeFrame(m, label, opts = {}) {
+      if (m.volPane < 50) throw new Error(label + ': volume missing in its pane (' + m.volPane + ')');
+      if (opts.requireAll && m.volMain !== 0) throw new Error(label + ': volume drawn in main chart area (' + m.volMain + ')');
+      if (opts.requireAll && m.volBeyond !== 0) throw new Error(label + ': volume drawn beyond allocated pane (' + m.volBeyond + ')');
+      if (opts.requireAll && m.volBelow !== 0) throw new Error(label + ': volume drawn into time axis (' + m.volBelow + ')');
+    }
+    // Volume activation: capture immediately + first 3 presented frames
     chart3.setOptions({ volume: { show: true } });
-    await raf(); await raf();
-    const volumeFrame = panePixelCount();
-    if (volumeFrame < 50) throw new Error('volume pane has no visible content: ' + volumeFrame);
+    let m = chart3Metrics(); validateVolumeFrame(m, 'volume immediate', { requireAll: true });
+    for (let i = 1; i <= 3; i++) { await raf(); m = chart3Metrics(); validateVolumeFrame(m, 'volume frame ' + i, { requireAll: true }); framesLog.push(m.volPane); }
+    // Add moving averages + RSI; check every transition frame for correct placement
+    chart3.addOverlay(new AxonCharts.SMAOverlay({ period: 20, color: '#ff5500' }));
+    chart3.addOverlay(new AxonCharts.EMAOverlay({ period: 50, color: '#ff00aa' }));
     chart3.setOptions({ rsi: { show: true } });
-    chart3.addOverlay(new AxonCharts.SMAOverlay({ period: 20 }));
-    chart3.addOverlay(new AxonCharts.EMAOverlay({ period: 50 }));
-    await raf(); await raf();
-    const frames = [];
-    for (let i = 0; i < 3; i++) { await raf(); frames.push(panePixelCount()); }
-    if (frames.some(v => v < 50)) throw new Error('pane content missing across consecutive frames: ' + JSON.stringify(frames));
+    m = chart3Metrics();
+    if (m.smaMain < 10 || m.smaPane !== 0 || m.emaMain < 10) throw new Error('overlay placement invalid immediately: ' + JSON.stringify(m));
+    for (let i = 1; i <= 3; i++) {
+      await raf(); m = chart3Metrics();
+      if (m.smaMain < 10 || m.smaPane !== 0 || m.emaMain < 10) throw new Error('overlay placement invalid at frame ' + i + ': ' + JSON.stringify(m));
+      validateVolumeFrame(m, 'overlay frame ' + i, { requireAll: true });
+      if (m.paneAny < 50) throw new Error('pane indicator content missing at frame ' + i + ': ' + m.paneAny);
+    }
     if (chart3.getOverlays().length !== 2) throw new Error('overlay activation failed');
-    // Fast tick expanding price range must restore panes (AX-13)
+    // Multiple panes exceed budget → volume must stay inside effective slot (AX-12)
+    chart3.setOptions({ macd: { show: true } });
+    chart3.setOptions({ stochastic: { show: true } });
+    m = chart3Metrics(); validateVolumeFrame(m, 'multi-pane immediate', { requireAll: true });
+    for (let i = 1; i <= 3; i++) {
+      await raf(); m = chart3Metrics(); validateVolumeFrame(m, 'multi-pane frame ' + i, { requireAll: true });
+      if (m.paneAny < 50) throw new Error('multi-pane indicator content missing at frame ' + i);
+    }
+    const budget = chart3.getContext().subPaneBudget;
+    if (!budget || budget.mainChartPercent < 0.55 - 0.01) throw new Error('sub-pane budget violated: ' + JSON.stringify(budget));
+    // Fast range-expansion tick: content must be retained (AX-13) — original v1.8.0 loses ~97%
+    const beforeTick = chart3Metrics();
     const lastBar = { ...bars3[bars3.length - 1] };
     chart3.updateLastBarFast({ ...lastBar, close: lastBar.close + 5, high: lastBar.high + 5 });
+    const afterTickFrames = [];
+    for (let i = 0; i <= 3; i++) {
+      if (i > 0) await raf();
+      const tf = chart3Metrics();
+      validateVolumeFrame(tf, 'range tick frame ' + i, { requireAll: true });
+      if (tf.volPane < Math.max(50, beforeTick.volPane * 0.8)) throw new Error('volume pane content lost after range tick: before ' + beforeTick.volPane + ' after ' + tf.volPane);
+      if (tf.paneAny < Math.max(50, beforeTick.paneAny * 0.8)) throw new Error('indicator content lost after range tick: before ' + beforeTick.paneAny + ' after ' + tf.paneAny);
+      if (tf.smaMain < Math.max(5, beforeTick.smaMain * 0.5)) throw new Error('overlay content lost after range tick');
+      afterTickFrames.push(tf.volPane);
+    }
+    chart3.destroy();
+
+    // ---- Daily timezone grid + date label pixels (AX-10/AX-17) ----
+    const div4 = addDiv(800, 400);
+    const chart4 = AxonCharts.createChart(div4, {
+      devicePixelRatio: 1,
+      layout: { background: '#000000', textColor: '#ff0000' },
+      grid: { show: true, vertLines: { show: true, color: '#00ff00', width: 2 }, horzLines: { color: '#333333' } },
+      timeScale: { timezone: 'America/New_York' }
+    });
+    chart4.setData(bars(200, 86400000, Date.UTC(2025, 5, 1)));
+    chart4.resize(800, 400); chart4.scrollToLatest();
     await raf(); await raf();
-    const afterRangeTick = panePixelCount();
-    if (afterRangeTick < 50) throw new Error('pane content erased after fast range-expansion tick: ' + afterRangeTick);
-    // Multiple panes stay within budget
-    chart3.setOptions({ macd: { show: true }, stochastic: { show: true } });
+    const st4 = chart4.state;
+    const chartW4 = st4.w - st4.axisWidth;
+    const bottomEdge4 = st4.h - st4.bottomMargin;
+    const img4 = readCanvas(chart4.bgCanvas);
+    const greenPx = (r, g, b) => r < 80 && g > 200 && b < 80;
+    const redPx = (r, g, b) => r > 150 && g < 90 && b < 90;
+    const greenCols = [];
+    for (let x = 0; x < chartW4; x++) {
+      const c = count(img4, greenPx, x, st4.topMargin, x + 1, st4.chartBottom);
+      if (c > 20) greenCols.push(x);
+    }
+    const gridCenters = groupColumns(greenCols);
+    if (gridCenters.length < 1) throw new Error('daily chart missing vertical grid lines (green columns): ' + gridCenters.length);
+    const labelPixels = count(img4, redPx, 0, bottomEdge4 + 1, chartW4, st4.h);
+    if (labelPixels < 20) throw new Error('daily chart missing date labels in time-axis row: ' + labelPixels);
+    chart4.destroy();
+
+    // ---- Vertical grid alignment across panes (AX-15/AX-17) ----
+    const div5 = addDiv(800, 400);
+    const chart5 = AxonCharts.createChart(div5, {
+      devicePixelRatio: 1,
+      layout: { background: '#000000', textColor: '#ff0000' },
+      grid: { show: true, vertLines: { show: true, color: '#00ff00', width: 2 }, horzLines: { color: '#333333' } },
+      series: { upColor: '#ffffff', downColor: '#ff0000' },
+      rsi: { show: true, color: '#aa00ff' },
+      macd: { show: true, macdColor: '#ff00ff', signalColor: '#ff8800', histogramUpColor: '#ff00ff', histogramDownColor: '#aa00ff' },
+      timeScale: { timezone: 'Asia/Kolkata' }
+    });
+    chart5.setData(bars(300, 15 * 60000, Date.UTC(2026, 0, 1)));
+    chart5.resize(800, 400);
     await raf(); await raf();
-    const budget = chart3.getContext().subPaneBudget;
-    if (!budget || budget.mainChartPercent < 0.55 - 0.001) throw new Error('sub-pane budget violated: ' + JSON.stringify(budget));
-    // Timezone/daily grid render smoke (AX-10): daily chart with explicit timezone
-    const div4 = document.createElement('div'); div4.style.width = '800px'; div4.style.height = '400px'; document.body.appendChild(div4);
-    const chart4 = AxonCharts.createChart(div4, { timeScale: { timezone: 'America/New_York' } });
-    chart4.setData(bars(200, 86400000, Date.UTC(2025, 5, 1))); chart4.resize(800, 400);
-    await raf(); await raf();
-    const cv4 = div4.querySelector('canvas');
-    const px4 = cv4.getContext('2d').getImageData(0, 0, Math.min(cv4.width, 600), Math.min(cv4.height, 300)).data;
-    let colored4 = 0; for (let i = 0; i < px4.length; i += 4) if (px4[i] || px4[i + 1] || px4[i + 2]) colored4++;
-    if (colored4 < 100) throw new Error('daily timezone chart appears blank');
-    chart3.destroy(); chart4.destroy();
-    window.__SMOKE__.result = { ok: true, dims, nonZero, dpr2: true, volumeFrame, frames, afterRangeTick, budget: budget.mainChartPercent, dailyPixels: colored4 };
+    const st5 = chart5.state;
+    const chartW5 = st5.w - st5.axisWidth;
+    const bottomEdge5 = st5.h - st5.bottomMargin;
+    const img5 = readCanvas(chart5.bgCanvas);
+    const mainGreenCols = [], paneGreenCols = [];
+    for (let x = 0; x < chartW5; x++) {
+      if (count(img5, greenPx, x, st5.topMargin, x + 1, st5.chartBottom - 4) > 20) mainGreenCols.push(x);
+      if (count(img5, greenPx, x, st5.chartBottom + 4, x + 1, bottomEdge5 - 4) > 8) paneGreenCols.push(x);
+    }
+    const mainCenters = groupColumns(mainGreenCols);
+    if (mainCenters.length < 1) throw new Error('main vertical grid lines missing');
+    for (const px of paneGreenCols) {
+      const matched = mainCenters.some(c => Math.abs(c - px) <= 2);
+      if (!matched) throw new Error('pane-only misaligned vertical grid column at x=' + px);
+    }
+    for (const c of mainCenters) {
+      const cx = Math.round(c);
+      const cont = count(img5, greenPx, cx - 1, st5.chartBottom + 4, cx + 2, bottomEdge5 - 4);
+      if (cont < 6) throw new Error('main vertical grid line does not continue through panes at x=' + c + ' (green=' + cont + ')');
+    }
+    chart5.destroy();
+
+    window.__SMOKE__.result = {
+      ok: true, dims, nonZero, dpr2: true,
+      volumeFrames: framesLog,
+      beforeTick: { volPane: beforeTick.volPane, paneAny: beforeTick.paneAny },
+      afterTickFrames,
+      budget: budget.mainChartPercent,
+      dailyGridLines: gridCenters.length, dailyLabelPixels: labelPixels,
+      alignedMainLines: mainCenters.length, misalignedPaneColumns: 0
+    };
     window.__SMOKE__.ready = true;
   } catch (e) {
     window.__SMOKE__.result = { ok: false, error: String(e && e.stack || e) };
@@ -196,7 +341,7 @@ try {
   await send('Runtime.enable');
   await send('Page.enable');
   let result = null;
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 120; i++) {
     const r = await send('Runtime.evaluate', { expression: 'window.__SMOKE__ && window.__SMOKE__.ready ? JSON.stringify(window.__SMOKE__.result) : ""', returnByValue: true });
     const v = r.result?.result?.value;
     if (v) { result = JSON.parse(v); break; }

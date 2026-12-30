@@ -230,3 +230,92 @@ test('numeric validation rejects non-finite OHLC fields and invalid volume, allo
   assert.throws(() => chart.setData([{ ...base, time: 1, close: Infinity }]), /finite number/);
   chart.destroy();
 });
+
+
+function assertValidViewport(chart, label) {
+  const ctx = chart.getContext();
+  const r = ctx.viewport.visibleRange;
+  const len = chart.getData().length;
+  assert.ok(Number.isFinite(r.fromIndex) && Number.isFinite(r.toIndex), `${label}: index finite`);
+  assert.ok(r.fromIndex >= 0 && r.fromIndex <= len - 1, `${label}: fromIndex ${r.fromIndex} in [0,${len - 1}]`);
+  assert.ok(r.toIndex >= r.fromIndex && r.toIndex <= len - 1, `${label}: toIndex ${r.toIndex} >= fromIndex ${r.fromIndex} (len ${len})`);
+  assert.ok(Number.isFinite(r.fromTime), `${label}: fromTime finite`);
+  assert.ok(Number.isFinite(r.toTime), `${label}: toTime finite`);
+  assert.ok(Number.isFinite(chart.state.offsetX), `${label}: offset finite`);
+}
+
+test('AX-16: historical viewport stays valid across long eviction runs (standard/fast/append)', () => {
+  const maxBars = 100;
+  const checkpoints = [10, 20, 50, 60, 100, 110, 500];
+  const methods = ['updateLastBar', 'updateLastBarFast', 'appendBar'];
+  for (const method of methods) {
+    for (const bw of [11, 24]) {
+      const bars = makeBars(maxBars);
+      const chart = createChart({ data: { maxBars, autoCleanup: true }, timeScale: { barSpacing: bw } }, bars);
+      chart.timeScale().setVisibleRange(bars[20].time, bars[50].time);
+      chart.refreshAutoScrollState();
+      assert.equal(chart.isAutoScrolling(), false, `${method}/${bw}: pinned`);
+      let last = bars[bars.length - 1];
+      let next = 0;
+      for (let i = 1; i <= 500; i++) {
+        last = nextBar(last, 300 + i);
+        chart[method](last);
+        if (i === checkpoints[next]) {
+          const label = `${method}/bw${bw}/evictions${i}`;
+          assertValidViewport(chart, label);
+          assert.equal(chart.getData().length, maxBars);
+          if (i >= 60) {
+            // Once the original visible window is fully evicted, the earliest
+            // retained data is accessible again (bounded fallback, no empty view).
+            const r = chart.getContext().viewport.visibleRange;
+            assert.equal(r.fromIndex, 0, `${label}: fallback to earliest retained`);
+            assert.ok(chart.state.offsetX >= -chart.state.barWidth && chart.state.offsetX <= (chart.state.w - chart.state.axisWidth), `${label}: bounded offset ${chart.state.offsetX}`);
+          }
+          next++;
+        }
+      }
+      // User can still return to the latest candle normally
+      chart.scrollToLatest();
+      assert.equal(chart.isAutoScrolling(), true);
+      const latest = chart.getData()[chart.getData().length - 1];
+      assert.equal(chart.getContext().viewport.visibleRange.toTime, latest.time);
+      assertValidViewport(chart, method + '/latest');
+      chart.destroy();
+    }
+  }
+});
+
+test('AX-16: historical viewport with retention smaller than visible capacity and autoScroll disabled', () => {
+  // Retention smaller than the visible candle capacity
+  {
+    const bars = makeBars(10);
+    const chart = createChart({ data: { maxBars: 10, autoCleanup: true }, timeScale: { barSpacing: 8 } }, bars);
+    chart.timeScale().setVisibleRange(bars[2].time, bars[8].time);
+    chart.refreshAutoScrollState();
+    let last = bars[9];
+    for (let i = 0; i < 80; i++) {
+      last = nextBar(last, 500 + i);
+      chart.updateLastBar(last);
+      if (i % 10 === 9) assertValidViewport(chart, 'small-maxBars/' + i);
+    }
+    assertValidViewport(chart, 'small-maxBars/final');
+    chart.destroy();
+  }
+  // Auto-scroll option disabled while viewing historical data
+  {
+    const bars = makeBars(100);
+    const chart = createChart({ data: { maxBars: 100, autoCleanup: true }, behavior: { autoScroll: false } }, bars);
+    chart.timeScale().setVisibleRange(bars[20].time, bars[50].time);
+    chart.refreshAutoScrollState();
+    assert.equal(chart.isAutoScrolling(), false);
+    let last = bars[99];
+    for (let i = 0; i < 120; i++) {
+      last = nextBar(last, 900 + i);
+      chart.updateLastBar(last);
+      if (i % 20 === 19) assertValidViewport(chart, 'autoScroll-off/' + i);
+    }
+    assertValidViewport(chart, 'autoScroll-off/final');
+    assert.equal(chart.isAutoScrolling(), false);
+    chart.destroy();
+  }
+});
