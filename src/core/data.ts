@@ -66,12 +66,19 @@ export class DataManager {
   }
 
   /**
-   * Update the last bar (for live updates)
+   * Update the last bar (for live updates).
+   *
+   * Returns the actual mutation outcome so callers do not have to infer a
+   * candle transition from dataset length (which stays constant when the
+   * retention limit evicts the oldest bar in the same operation):
+   *   'initialized' — first bar inserted into an empty dataset
+   *   'updated'     — same-timestamp candle updated in place
+   *   'appended'    — new candle appended (possibly with oldest-bar eviction)
    */
-  updateLastBar(bar: Bar): void {
+  updateLastBar(bar: Bar): 'initialized' | 'updated' | 'appended' {
     if (this._data.length === 0) {
       this._data.push(bar);
-      return;
+      return 'initialized';
     }
 
     const lastBar = this._data[this._data.length - 1];
@@ -79,10 +86,12 @@ export class DataManager {
     // If it's a new candle, append it
     if (bar.time !== lastBar.time) {
       this.appendBar(bar);
-    } else {
-      // Otherwise update the existing bar
-      this._data[this._data.length - 1] = bar;
+      return 'appended';
     }
+
+    // Otherwise update the existing bar
+    this._data[this._data.length - 1] = bar;
+    return 'updated';
   }
 
   /**

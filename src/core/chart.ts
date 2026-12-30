@@ -808,31 +808,54 @@ export class Chart {
     return true;
   }
 
-  private ensureRightGapAndRoll(): void {
-    if (!this.options.behavior.autoScroll || !this.isAutoScrolling()) return;
+  /**
+   * Adjust the horizontal viewport after a live bar mutation.
+   *
+   * Candle lifecycle detection and viewport displacement are separate
+   * concerns: when the retention limit evicts the oldest bar while a new
+   * candle is appended, the newest bar keeps its final array index, so the
+   * viewport must NOT shift again (the old blind `offsetX -= barWidth`
+   * caused cumulative drift at maxBars).
+   *
+   * - Following: keep the latest bar at its intended right-edge position
+   *   preserving the user's gap; new bar count determines the edge.
+   * - Not following: preserve visible timestamps while they remain in the
+   *   dataset — evicting E oldest bars shifts indices by -E, compensated
+   *   by shifting the offset by +E bar widths.
+   */
+  private applyAppendedBarViewport(outcome: 'initialized' | 'updated' | 'appended', previousLength: number): void {
+    if (outcome === 'updated') return;
     const { barWidth, axisWidth, w, rightGap } = this.state;
-    const totalBars = this.dataManager.length;
-    if (totalBars === 0) return;
-
-    // Compute where the right edge WOULD be for the current data length
     const chartAreaWidth = w - axisWidth;
-    const rightEdgeOffset = chartAreaWidth - rightGap - 1 - (totalBars * barWidth);
+    if (chartAreaWidth <= 0 || barWidth <= 0) return;
 
-    // Compute how far the user has pushed the latest bar from the right edge
-    const userGapPx = this.state.offsetX - rightEdgeOffset;
+    const following = this.options.behavior.autoScroll && this.isAutoScrolling();
+    const newLength = this.dataManager.length;
 
-    // Shift left by one bar to make room for the new bar
-    this.state.offsetX -= barWidth;
+    if (outcome === 'initialized') {
+      if (following && newLength > 0) {
+        this.state.offsetX = calculateRightEdgeOffset(newLength, barWidth, w, rightGap, axisWidth);
+      }
+      return;
+    }
 
-    // Re-compute right edge with the new bar count
-    const newRightEdgeOffset = chartAreaWidth - rightGap - 1 - (totalBars * barWidth) - barWidth;
+    // appended
+    const evicted = Math.max(0, previousLength + 1 - newLength);
+    if (following) {
+      const oldEdge = chartAreaWidth - rightGap - 1 - previousLength * barWidth;
+      const userGapPx = this.state.offsetX - oldEdge;
+      const newEdge = chartAreaWidth - rightGap - 1 - newLength * barWidth;
+      let nextOffset = newEdge + userGapPx;
+      const maxOffsetX = chartAreaWidth - barWidth * 2;
+      nextOffset = Math.min(maxOffsetX, nextOffset);
+      this.state.offsetX = nextOffset;
+      return;
+    }
 
-    // Re-apply the user's gap — preserves their chosen empty space exactly
-    this.state.offsetX = newRightEdgeOffset + userGapPx;
-
-    // Only clamp LEFT (bar 0 off-screen right)
-    const maxOffsetX = chartAreaWidth - (barWidth * 2);
-    this.state.offsetX = Math.min(maxOffsetX, this.state.offsetX);
+    // Viewing historical data: preserve visible timestamps where available.
+    if (evicted > 0 && previousLength - evicted > 0) {
+      this.state.offsetX += evicted * barWidth;
+    }
   }
 
   public render(): void {
@@ -916,9 +939,10 @@ export class Chart {
   }
 
   public appendBar(bar: Bar): void {
+    const previousLength = this.dataManager.length;
     this.validateBar(bar);
     this.dataManager.appendBar(bar);
-    this.ensureRightGapAndRoll();
+    this.applyAppendedBarViewport(previousLength === 0 ? 'initialized' : 'appended', previousLength);
     this.render();
     if (this.onDataUpdate) this.onDataUpdate([bar]);
   }
@@ -960,13 +984,12 @@ export class Chart {
     // version of the previous candle — its O/H/L/C/volume are final.
     const closingBar = previousLength > 0 ? this.dataManager.data[previousLength - 1] : null;
     this.validateBar(bar);
-    this.dataManager.updateLastBar(bar);
+    const outcome = this.dataManager.updateLastBar(bar);
+    this.applyAppendedBarViewport(outcome, previousLength);
 
-    // If a new bar was appended internally (time advanced), trigger auto-scroll
-    if (this.dataManager.length > previousLength) {
-      this.ensureRightGapAndRoll();
-      // A candle just closed — notify listeners with the finalized bar.
-      if (this.onCandleClose && closingBar) this.onCandleClose(closingBar);
+    // A candle just closed — notify listeners with the finalized bar.
+    if (outcome === 'appended' && this.onCandleClose && closingBar) {
+      this.onCandleClose(closingBar);
     }
 
     this.render();
@@ -989,15 +1012,19 @@ export class Chart {
     // See updateLastBar() for rationale.
     const closingBar = previousLength > 0 ? this.dataManager.data[previousLength - 1] : null;
     this.validateBar(bar);
-    this.dataManager.updateLastBar(bar);
+    const outcome = this.dataManager.updateLastBar(bar);
 
-    // If new candle appended, use full render to handle buffer boundary + auto-scroll
-    if (this.dataManager.length > previousLength) {
-      this.ensureRightGapAndRoll();
-      // A candle just closed — notify listeners with the finalized bar.
-      if (this.onCandleClose && closingBar) this.onCandleClose(closingBar);
+    // New candle (or first live bar): full render handles buffer boundary,
+    // auto-scroll and axis updates. Candle lifecycle is derived from the
+    // actual mutation outcome, never from dataset length (constant at maxBars).
+    if (outcome === 'appended' || outcome === 'initialized') {
+      this.applyAppendedBarViewport(outcome, previousLength);
+      if (outcome === 'appended' && this.onCandleClose && closingBar) {
+        this.onCandleClose(closingBar);
+      }
       this.renderer.createBuffer();
       this.render();
+      if (this.onDataUpdate) this.onDataUpdate([bar]);
       return;
     }
 
@@ -1005,7 +1032,8 @@ export class Chart {
     // beyond hysteresis threshold (1.5%). Only redraws background when needed.
     const rangeChanged = this.updatePriceScaleFast();
 
-    // Notify plugins of new tick (indicator re-evaluation)
+    // Same-candle high-frequency path: keep pre-render update notification
+    // timing (plugins may refresh calculations before the redraw).
     if (this.onDataUpdate) this.onDataUpdate([bar]);
 
     // Lightweight path: only update last candle in buffer, then composite
@@ -1013,7 +1041,6 @@ export class Chart {
     this.renderer.drawViewport(this.mainCtx);
 
     // Redraw background if price range expanded significantly (flash crash)
-    // This updates grid lines, axis labels, and current price label on bgCanvas
     if (rangeChanged) {
       this.renderer.drawBackground(this.bgCtx, true);
     }
