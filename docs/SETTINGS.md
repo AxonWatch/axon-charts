@@ -24,9 +24,11 @@ Complete configuration reference for all chart options. All options are optional
 
 ## Sub-Pane Layout (1 option)
 
+Per-pane `heightPercent` accepts values from **0.05 to 0.5** for volume and every indicator sub-pane (validated consistently). Separator drags clamp to these per-pane bounds and to `maxTotalHeightPercent` as described below.
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `maxTotalHeightPercent` | `number` | `0.45` | Ceiling for the COMBINED height of all active sub-panes, as a fraction of the **usable** chart height (0.2–0.8). When the active pane stack (volume, RSI, MACD, …) would exceed the budget, all pane heights shrink proportionally so the main candle area always keeps at least (1 − budget) of the drawable space. Configured `heightPercent` values are preserved in options — only rendering is scaled. The main chart is not affected for stacks within budget (≤ 2 panes at default heights). |
+| `maxTotalHeightPercent` | `number` | `0.45` | Ceiling for the COMBINED height of all active sub-panes, as a fraction of the **usable** chart height (full height minus top/bottom padding, 0.2–0.8). On automatic layout (enabling panes/options), when the active pane stack (volume, RSI, MACD, …) would exceed the budget, all pane heights shrink proportionally so the main candle area always keeps at least (1 − budget) of the usable height; configured `heightPercent` values are preserved and only rendering is scaled. Separator drags are local instead of globally rescaling the stack: the main↔first-pane separator grows the first pane only until the budget/main-chart minimum clamp (other panes never shrink); separators between panes transfer height between the two adjacent panes while their combined height stays constant; remaining panes and main are untouched. If the stack was over budget, the visible effective heights are materialized into `heightPercent` when a drag starts (extreme stacks whose minimum percentages cannot fit the budget retain proportional edit fallback). Changing this option with `setOptions()` re-renders immediately. Default `0.45` keeps main ≥55% of usable height. |
 
 ---
 
