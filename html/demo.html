@@ -807,6 +807,8 @@
       { id: 'volume.heightPercent', label: 'Volume Height %', category: 'volume', status: 'functional', default: 0.2, type: 'number', min: 0.05, max: 0.5, step: 0.05, note: 'Percentage of total chart height (0.05-0.5)' , api: 'window.chart.setOptions({ volume: { heightPercent: value } })' },
       { id: 'volume.precision', label: 'Decimal Precision', category: 'volume', status: 'functional', default: null, type: 'select', options: ['null', '0', '1', '2', '3', '4', '5', '6', '7', '8'], note: 'null=auto, 0=integer, 8=crypto' , api: 'window.chart.setOptions({ volume: { precision: value } })' },
       { id: 'volume.minMove', label: 'Min Move', category: 'volume', status: 'functional', default: null, type: 'select', options: ['null', '0.00000001', '0.0001', '0.001', '0.01', '0.1', '1'], note: 'Derives precision from min increment' , api: 'window.chart.setOptions({ volume: { minMove: value } })' },
+      // ==================== SUB-PANE LAYOUT ====================
+      { id: 'subPane.maxTotalHeightPercent', label: 'Max Total Height', category: 'subPane', status: 'functional', default: 0.45, type: 'number', min: 0.2, max: 0.8, step: 0.05, note: 'Ceiling for combined sub-pane height as a fraction of usable chart height (0.2-0.8). Automatic layout scales panes proportionally; separator drags resize locally and clamp at this ceiling.', api: 'window.chart.setOptions({ subPane: { maxTotalHeightPercent: value } })' },
       // ==================== CONTEXT (LLM) ====================
       { id: 'context.exposeData', label: 'Expose Data', category: 'context', status: 'functional', default: false, type: 'checkbox', note: 'Show visible bars in getContext()', api: "window.chart.setOptions({ context: { exposeData: value } })" },
       { id: 'context.discoverable', label: 'Discoverable', category: 'context', status: 'functional', default: true, type: 'checkbox', note: 'Register in __AXON_CHARTS__ for agent discovery', api: "window.chart.setOptions({ context: { discoverable: value } })" },
@@ -832,6 +834,7 @@
       watermark: { title: '12. Watermark', desc: 'Semi-transparent overlay (6 options)', docs: 'docs/SETTINGS.md#watermark' },
       volume: { title: '13. Volume', desc: 'Volume histogram sub-pane (6 options)', docs: 'docs/SETTINGS.md#volume' },
       attribution: { title: '14. Attribution', desc: 'Axon.Watch branding (1 option)', docs: 'docs/SETTINGS.md#attribution' },
+      subPane: { title: '15. Sub-Pane Layout', desc: 'Combined sub-pane height ceiling (1 option)', docs: 'docs/SETTINGS.md#sub-pane-layout' },
     };
 
     // === WEBSOCKET STATE ===

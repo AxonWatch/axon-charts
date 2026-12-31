@@ -17,6 +17,7 @@ export class EventManager {
   private lastTouchDistance: number = 0;
   private autoScrollEnabled: boolean = true;
   private _separatorWasHovered: boolean = false;
+  private _savedBodyCursor: string | null = null;
   private contextMenuActive: boolean = false;
   private _contextMenu: HTMLDivElement | undefined;
   private _contextMenuDismiss: ((e: MouseEvent) => void) | undefined;
@@ -41,6 +42,115 @@ export class EventManager {
       this.chart.render();
       this.rafId = null;
     });
+  }
+
+  /** True while a separator drag owns the pointer gesture. */
+  private isSeparatorDragActive(): boolean {
+    return this.isDragging
+      && this.dragMode === 'separator'
+      && this.activePane != null
+      && this.chart.getActiveSubPanes().includes(this.activePane);
+  }
+
+  /** Keep the resize cursor while a separator drag may leave the canvas. */
+  private lockBodyCursor(cursor: string): void {
+    if (typeof document === 'undefined') return;
+    const style = document.body?.style;
+    if (!style) return;
+    if (this._savedBodyCursor === null) this._savedBodyCursor = style.cursor || '';
+    style.cursor = cursor;
+  }
+
+  private restoreBodyCursor(): void {
+    if (this._savedBodyCursor === null) return;
+    if (typeof document !== 'undefined') {
+      const style = document.body?.style;
+      if (style) style.cursor = this._savedBodyCursor;
+    }
+    this._savedBodyCursor = null;
+  }
+
+  /** Clear every pane's separator hover flag. */
+  private clearSeparatorHover(): void {
+    this._separatorWasHovered = false;
+    for (const pane of this.chart.getActiveSubPanes()) {
+      pane.separatorHovered = false;
+    }
+  }
+
+  /**
+   * Update separator hover highlights and the canvas cursor for a pointer
+   * position. While a separator drag is active the grabbed pane stays
+   * highlighted with the resize cursor regardless of where the pointer moves
+   * (rapid drags into the chart area, axes, or outside the canvas).
+   */
+  private updateHoverAndCursor(mouseX: number, mouseY: number, separatorDrag: boolean = false): void {
+    const { w, h, axisWidth, bottomMargin, chartBottom } = this.chart.state;
+    const chartAreaWidth = w - axisWidth;
+    const chartBottomEdge = chartBottom || (h - bottomMargin);
+    const isOverPrice = mouseX > chartAreaWidth && mouseY <= chartBottomEdge;
+    const isOverTime = mouseY > h - bottomMargin;
+
+    let isOverSubPaneAxis = false;
+    let separatorHovered = false;
+    for (const pane of this.chart.getActiveSubPanes()) {
+      pane.separatorHovered = false;
+    }
+
+    if (separatorDrag && this.activePane) {
+      this.activePane.separatorHovered = true;
+      separatorHovered = true;
+    } else {
+      for (const layout of getSubPaneStack(this.chart)) {
+        const currentTop = chartBottomEdge + layout.top;
+        const pane = layout.pane;
+        const isOverThisPane = mouseY > currentTop && mouseY <= currentTop + layout.height;
+        const isOverAxis = mouseX > chartAreaWidth;
+
+        if (isOverThisPane && isOverAxis) {
+          isOverSubPaneAxis = true;
+        }
+
+        // 6px hit zone above the pane; only when horizontally over the canvas
+        const SEP_HIT = 6;
+        if (Math.abs(mouseY - currentTop) < SEP_HIT && mouseX >= 0 && mouseX <= this.chart.state.w && mouseY >= 0) {
+          pane.separatorHovered = true;
+          separatorHovered = true;
+        }
+
+        if (isOverThisPane && isOverAxis) break;
+      }
+    }
+
+    // Trigger render when separator hover state changes (highlight on/off)
+    if (separatorHovered !== this._separatorWasHovered) {
+      this._separatorWasHovered = separatorHovered;
+      this.requestRender();
+    }
+
+    // Update cursor; active separator drag has top priority and keeps the
+    // resize cursor until release even if the pointer moves off the line.
+    if (separatorDrag) {
+      this.chart.mainCanvas.style.cursor = 'ns-resize';
+      this.lockBodyCursor('ns-resize');
+      return;
+    }
+    if (isOverPrice) {
+      // Only show resize cursor if dragPriceScale is enabled
+      this.chart.mainCanvas.style.cursor = this.chart.options.behavior.dragPriceScale ? 'ns-resize' : 'default';
+    } else if (isOverSubPaneAxis) {
+      this.chart.mainCanvas.style.cursor = 'ns-resize';
+    } else if (separatorHovered) {
+      this.chart.mainCanvas.style.cursor = 'ns-resize';
+    } else if (isOverTime) {
+      // Only show resize cursor if dragToZoom is enabled
+      this.chart.mainCanvas.style.cursor = this.chart.options.behavior.dragToZoom ? 'ew-resize' : 'default';
+    } else if (this.chart.options.crosshair.mode === 'none') {
+      // Crosshair disabled → regular cursor
+      this.chart.mainCanvas.style.cursor = 'default';
+    } else {
+      this.chart.mainCanvas.style.cursor = 'crosshair';
+    }
   }
 
   /**
@@ -541,6 +651,7 @@ export class EventManager {
           // BELOW the separator line (the one whose top edge = sepTop).
           // Without this, the drag handler always resizes the first pane.
           this.activePane = layout.pane;
+          this.updateHoverAndCursor(mouseX, mouseY, true);
           foundSeparator = true;
           break;
         }
@@ -580,11 +691,27 @@ export class EventManager {
     }
   }
 
-  private handleMouseUp = (): void => {
+  private handleMouseUp = (e?: MouseEvent): void => {
     // Always release any in-progress drawing drag
     this.drawingInteraction.onMouseUp();
 
+    const wasSeparatorDrag = this.isDragging && this.dragMode === 'separator';
     this.isDragging = false;
+    this.dragMode = 'chart';
+    this.activePane = undefined;
+
+    if (wasSeparatorDrag) {
+      this.restoreBodyCursor();
+      // Re-evaluate hover/cursor at the release position (not the forced
+      // dragged-separator state) so a release over the chart area clears
+      // the highlight and restores the normal chart cursor.
+      if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+        const rect = this.chart.mainCanvas.getBoundingClientRect();
+        this.lastMouseX = e.clientX - rect.left;
+        this.lastMouseY = e.clientY - rect.top;
+      }
+      this.updateHoverAndCursor(this.lastMouseX, this.lastMouseY, false);
+    }
 
     // After drag ends, update auto-scroll state based on where the user
     // left the chart. Do NOT snap the latest bar back to the right edge —
@@ -595,9 +722,8 @@ export class EventManager {
   }
 
   private handleMouseMove = (e: MouseEvent): void => {
-    const { w, h, rightGap, barWidth, axisWidth, bottomMargin, chartBottom } = this.chart.state;
+    const { w, h, rightGap, barWidth, axisWidth } = this.chart.state;
     const chartAreaWidth = w - axisWidth;
-    const chartBottomEdge = chartBottom || (h - bottomMargin);
 
     // Use client coordinates with getBoundingClientRect for consistent positioning
     // even when mouse is outside the chart area
@@ -606,8 +732,11 @@ export class EventManager {
     const mouseY = e.clientY - rect.top;
 
     // Drawing drag in progress: route to dispatcher, skip chart pan.
-    // Also handles hover cursor styling when not dragging.
-    if (this.drawingInteraction.onMouseMove(mouseX, mouseY)) {
+    // Also handles hover cursor styling when not dragging. During a
+    // chart-owned drag (pan/zoom/price/separator) the active gesture owns the
+    // pointer, so drawing hover must not steal the cursor or abort the drag.
+    const chartOwnedDrag = this.isDragging && !this.drawingInteraction.isDragging() && !this.chart.isDrawing();
+    if (!chartOwnedDrag && this.drawingInteraction.onMouseMove(mouseX, mouseY)) {
       // Drawing is being dragged OR a drawing is hovered — update
       // lastMouse for delta calc, don't run the chart pan/cursor logic.
       this.lastMouseX = mouseX;
@@ -624,61 +753,7 @@ export class EventManager {
       return;
     }
 
-    const isOverPrice = mouseX > chartAreaWidth && mouseY <= chartBottomEdge;
-    const isOverTime = mouseY > h - bottomMargin;
-    const isOverSubPane = mouseY > chartBottomEdge && mouseY <= h - bottomMargin;
-
-    // Check if over any sub-pane axis, and update separator hover state
-    let isOverSubPaneAxis = false;
-    let separatorHovered = false;
-    // Reset all pane separator hover states before checking
-    for (const pane of this.chart.getActiveSubPanes()) {
-      pane.separatorHovered = false;
-    }
-    for (const layout of getSubPaneStack(this.chart)) {
-      const currentTop = chartBottomEdge + layout.top;
-      const pane = layout.pane;
-      const isOverThisPane = mouseY > currentTop && mouseY <= currentTop + layout.height;
-      const isOverAxis = mouseX > chartAreaWidth;
-
-      if (isOverThisPane && isOverAxis) {
-        isOverSubPaneAxis = true;
-      }
-
-      // Check if mouse is near the separator line (6px hit zone above the pane)
-      const SEP_HIT = 6;
-      // Only highlight when mouse is horizontally over the chart canvas (not settings panel on the left)
-      if (Math.abs(mouseY - currentTop) < SEP_HIT && mouseX >= 0 && mouseX <= this.chart.state.w && mouseY >= 0) {
-        pane.separatorHovered = true;
-        separatorHovered = true;
-      }
-
-      if (isOverThisPane && isOverAxis) break;
-    }
-
-    // Trigger render when separator hover state changes (highlight on/off)
-    if (separatorHovered !== this._separatorWasHovered) {
-      this._separatorWasHovered = separatorHovered;
-      this.requestRender();
-    }
-
-    // Update cursor based on enabled behaviors
-    if (isOverPrice) {
-      // Only show resize cursor if dragPriceScale is enabled
-      this.chart.mainCanvas.style.cursor = this.chart.options.behavior.dragPriceScale ? 'ns-resize' : 'default';
-    } else if (isOverSubPaneAxis) {
-      this.chart.mainCanvas.style.cursor = 'ns-resize';
-    } else if (separatorHovered) {
-      this.chart.mainCanvas.style.cursor = 'ns-resize';
-    } else if (isOverTime) {
-      // Only show resize cursor if dragToZoom is enabled
-      this.chart.mainCanvas.style.cursor = this.chart.options.behavior.dragToZoom ? 'ew-resize' : 'default';
-    } else if (this.chart.options.crosshair.mode === 'none') {
-      // Crosshair disabled → regular cursor
-      this.chart.mainCanvas.style.cursor = 'default';
-    } else {
-      this.chart.mainCanvas.style.cursor = 'crosshair';
-    }
+    this.updateHoverAndCursor(mouseX, mouseY, this.isSeparatorDragActive());
 
     if (!this.isDragging) return;
 
@@ -777,8 +852,10 @@ export class EventManager {
   }
 
   private handleMouseLeave = (): void => {
-    // Reset separator hover state when mouse leaves chart
-    if (this._separatorWasHovered) {
+    // Reset separator hover state when mouse leaves chart — unless a
+    // separator drag is still active (the window keeps receiving moves and
+    // the grabbed separator must remain highlighted until release).
+    if (!this.isSeparatorDragActive() && this._separatorWasHovered) {
       this._separatorWasHovered = false;
       for (const pane of this.chart.getActiveSubPanes()) {
         pane.separatorHovered = false;
@@ -895,8 +972,17 @@ export class EventManager {
       this.drawingInteraction.cancel();
       this.chart.render();
     }
+    const wasSeparatorDrag = this.dragMode === 'separator';
     this.touchDraggingDrawing = false;
     this.isDragging = false;
+    this.dragMode = 'chart';
+    this.activePane = undefined;
+    if (wasSeparatorDrag) {
+      this.restoreBodyCursor();
+      this.clearSeparatorHover();
+      this.chart.mainCanvas.style.cursor = this.chart.options.crosshair.mode === 'none' ? 'default' : 'crosshair';
+      this.requestRender();
+    }
   }
 
   private getTouchDistance(touches: TouchList): number {
@@ -1000,6 +1086,11 @@ export class EventManager {
     // Silent teardown: revert any in-progress drag with NO callbacks.
     this.drawingInteraction.destroy();
     this.removeContextMenu();
+    this.restoreBodyCursor();
+    this.clearSeparatorHover();
+    this.isDragging = false;
+    this.dragMode = 'chart';
+    this.activePane = undefined;
     const mainCanvas = this.chart.mainCanvas;
     mainCanvas.removeEventListener('wheel', this.handleWheel);
     mainCanvas.removeEventListener('mousedown', this.handleMouseDown);

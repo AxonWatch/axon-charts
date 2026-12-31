@@ -1578,6 +1578,14 @@ export class Chart {
       }
     }
 
+    // === SUB-PANE LAYOUT BUDGET ===
+    if (normalizedPartial.subPane?.maxTotalHeightPercent !== undefined) {
+      // Changing the combined ceiling changes effective pane heights and
+      // chartBottom; refresh layout and buffers immediately.
+      this.renderer.createBuffer();
+      needsRender = true;
+    }
+
     // === DRAWING TOOLS (visual options) ===
     // pillAlign changes rendered pill placement — repaint immediately.
     // (drawing.magnet changes future interaction only: no repaint needed.)

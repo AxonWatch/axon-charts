@@ -7,9 +7,10 @@ import type { ChartState } from './projection.js';
  * Single source of truth for pane tops/heights — used by chart.render(),
  * separator hit-testing, axis-position walks, and context output. Guarantee:
  * the sum of EFFECTIVE pane heights never exceeds
- * `subPane.maxTotalHeightPercent × state.h`, so the main candle area always
- * keeps at least (1 − budget) of the chart height no matter how many panes
- * are active or who enabled them (LLM, user code, right-click menu).
+ * `subPane.maxTotalHeightPercent × usable height` (chart height minus
+ * top/bottom padding), so the main candle area always keeps at least
+ * (1 − budget) of the usable chart height no matter how many panes are
+ * active or who enabled them (LLM, user code, right-click menu).
  *
  * Proportional auto-fit: when Σdesired > budget, every pane shrinks by the
  * same factor (relative weights preserved — all panes stay visible and
@@ -36,6 +37,15 @@ function resolveBudget(chart: { options: { subPane?: { maxTotalHeightPercent?: n
   const v = chart.options?.subPane?.maxTotalHeightPercent;
   if (typeof v !== 'number' || !isFinite(v)) return SUBPANE_BUDGET_DEFAULT;
   return Math.max(SUBPANE_BUDGET_MIN, Math.min(SUBPANE_BUDGET_MAX, v));
+}
+
+/** Effective pixel ceiling for the combined pane stack (usable height × budget). */
+export function getSubPaneBudgetPx(chart: {
+  state: ChartState;
+  options: { subPane?: { maxTotalHeightPercent?: number } };
+}): number {
+  const usableH = chart.state.h - (chart.state.topMargin || 0) - (chart.state.bottomMargin || 0);
+  return resolveBudget(chart) * usableH;
 }
 
 /**
@@ -65,8 +75,7 @@ export function getSubPaneStack(
   }
   if (total === 0) return [];
 
-  const usableH = chart.state.h - (chart.state.topMargin || 0) - (chart.state.bottomMargin || 0);
-  const budgetPx = resolveBudget(chart) * usableH;
+  const budgetPx = getSubPaneBudgetPx(chart);
   const scale = total > budgetPx ? budgetPx / total : 1;
 
   const layouts: PaneLayout[] = [];

@@ -344,12 +344,15 @@ export interface ChartOptions {
   // === Sub-Pane Layout Budget ===
   subPane?: {
     /** Ceiling for the COMBINED height of all active sub-panes, as a fraction
-     *  of total chart height (0.2–0.8). When the stack of visible panes
-     *  (volume, RSI, MACD, …) would exceed this budget, all pane heights are
-     *  scaled down proportionally so the main candle area always keeps at
-     *  least (1 − budget) of the chart height. Configured `heightPercent`
-     *  values are preserved in options — only rendering is scaled.
-     *  Default: 0.45 (main chart keeps >= 55%). */
+     *  of the USABLE chart height (full height minus top/bottom padding;
+     *  0.2–0.8). When the stack of visible panes (volume, RSI, MACD, …) would
+     *  exceed this budget, all pane heights are scaled down proportionally so
+     *  the main candle area always keeps at least (1 − budget) of the usable
+     *  height. Configured `heightPercent` values are preserved by automatic
+     *  layout — only rendering is scaled; a separator drag materializes the
+     *  visible effective heights and then resizes locally/clamped. Running
+     *  `setOptions({ subPane: { maxTotalHeightPercent } })` re-renders
+     *  immediately. Default: 0.45 (main chart keeps >= 55%). */
     maxTotalHeightPercent?: number;
   };
 

@@ -3,6 +3,7 @@ import { IChart, Bar } from '../types/index.js';
 import type { ChartState } from '../utils/projection.js';
 import { LAYOUT } from '../core/layout.js';
 import { deriveVisibleStartIdx, indexToX, xToIndex } from '../utils/projection.js';
+import { getSubPaneStack, getSubPaneBudgetPx } from '../utils/subPaneLayout.js';
 
 /**
  * Abstract base for sub-panes that have their own independent Y-axis scale.
@@ -456,9 +457,71 @@ export abstract class ScalePane implements SubPane {
   }
 
   handleSeparatorDrag(chart: IChart, deltaY: number, totalHeight: number): void {
-    const opts = this.getOptions();
-    if (!opts) return;
-    const hPct = (opts.heightPercent ?? 0.2) - (deltaY / totalHeight);
-    opts.heightPercent = Math.max(0.05, Math.min(0.5, hPct));
+    if (deltaY === 0) return;
+    const panes = chart.getActiveSubPanes();
+    const index = panes.indexOf(this);
+    if (index < 0) return;
+
+    const h = chart.state.h;
+    const MIN_PCT = 0.05;
+    const MAX_PCT = 0.5;
+    const toPct = (height: number): number =>
+      Math.max(MIN_PCT, Math.min(MAX_PCT, height / h));
+
+    let layouts = getSubPaneStack(chart);
+    if (layouts.length !== panes.length) return;
+    const budgetPx = getSubPaneBudgetPx(chart);
+
+    // If the stack is auto-scaled to fit the budget, materialize the visible
+    // effective heights into configured percentages first. This anchors the
+    // drag to what is on screen and lets resizing stay local (no global
+    // rescaling of unrelated panes). Extreme stacks whose minimum configured
+    // percentages cannot fit the budget keep the proportional edit fallback.
+    const requestedPx = layouts.reduce((sum, l) => sum + l.desired, 0);
+    if (requestedPx > budgetPx) {
+      const normalized = layouts.map(l => toPct(l.height));
+      const materialized = normalized.map(p => Math.round(h * p));
+      const exact = materialized.every((v, i) => v === layouts[i].height);
+      const fits = materialized.reduce((sum, v) => sum + v, 0) <= budgetPx + 1e-6;
+      if (!exact || !fits) {
+        const opts = this.getOptions();
+        if (!opts) return;
+        const hPct = (opts.heightPercent ?? 0.2) - (deltaY / totalHeight);
+        opts.heightPercent = Math.max(MIN_PCT, Math.min(MAX_PCT, hPct));
+        return;
+      }
+      for (let i = 0; i < panes.length; i++) {
+        const opts = panes[i].getOptions();
+        if (opts) opts.heightPercent = normalized[i];
+      }
+      layouts = getSubPaneStack(chart);
+    }
+
+    const heights = layouts.map(l => l.height);
+    const minPx = Math.round(h * MIN_PCT);
+    const maxPx = Math.round(h * MAX_PCT);
+
+    if (index === 0) {
+      // Separator between main chart and first pane: main absorbs the
+      // opposite side, clamped so combined panes never exceed the budget
+      // (main-chart minimum). Other panes never change.
+      const others = heights.slice(1).reduce((sum, v) => sum + v, 0);
+      const maxTotalPx = Math.floor(budgetPx + 1e-6);
+      const maxFirstPx = Math.max(minPx, Math.min(maxPx, maxTotalPx - others));
+      const nextFirst = Math.max(minPx, Math.min(maxFirstPx, heights[0] - deltaY));
+      const opts = panes[0].getOptions();
+      if (opts) opts.heightPercent = toPct(nextFirst);
+    } else {
+      // Separator between adjacent panes: transfer height between them while
+      // their combined height stays constant (other panes/main unchanged).
+      const pairSum = heights[index - 1] + heights[index];
+      let nextBelow = Math.max(minPx, Math.min(maxPx, heights[index] - deltaY));
+      nextBelow = Math.max(pairSum - maxPx, Math.min(pairSum - minPx, nextBelow));
+      const nextAbove = pairSum - nextBelow;
+      const aboveOpts = panes[index - 1].getOptions();
+      const belowOpts = panes[index].getOptions();
+      if (aboveOpts) aboveOpts.heightPercent = toPct(nextAbove);
+      if (belowOpts) belowOpts.heightPercent = toPct(nextBelow);
+    }
   }
 }

@@ -78,6 +78,15 @@ export function validateOptions(options: Partial<ChartOptions>): void {
     validateVolume(options.volume);
   }
 
+  // === INDICATOR SUB-PANES ===
+  const paneKeys = ['rsi', 'macd', 'stochastic', 'williamsR', 'cci', 'mfi', 'atr', 'adx', 'obv', 'roc', 'awesomeOscillator'] as const;
+  for (const key of paneKeys) {
+    const paneOpts = (options as any)[key];
+    if (paneOpts && typeof paneOpts === 'object' && paneOpts.heightPercent !== undefined) {
+      validateHeightPercent(paneOpts.heightPercent, `${key}.heightPercent`);
+    }
+  }
+
   // === SUB-PANE LAYOUT BUDGET ===
   if (options.subPane) {
     validateSubPane(options.subPane);
@@ -475,9 +484,7 @@ function validateVolume(volume: any, path: string = "volume"): void {
     validateColor(volume.downColor, path + ".downColor");
   }
   if (volume.heightPercent !== undefined) {
-    if (typeof volume.heightPercent !== "number" || volume.heightPercent < 0.05 || volume.heightPercent > 0.5) {
-      throw new ValidationError(path + ".heightPercent", "Height percent must be a number between 0.05 and 0.5", volume.heightPercent);
-    }
+    validateHeightPercent(volume.heightPercent, path + ".heightPercent");
   }
   if (volume.precision !== undefined && volume.precision !== null) {
     if (typeof volume.precision !== "number" || volume.precision < 0 || volume.precision > 20) {
@@ -491,12 +498,18 @@ function validateVolume(volume: any, path: string = "volume"): void {
   }
 }
 
+function validateHeightPercent(value: any, path: string): void {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.05 || value > 0.5) {
+    throw new ValidationError(path, 'Height percent must be a number between 0.05 and 0.5', value);
+  }
+}
+
 function validateSubPane(sp: any, path: string = 'subPane'): void {
   if (typeof sp !== 'object' || sp === null) {
     throw new ValidationError(path, 'Sub-pane layout must be an object', sp);
   }
   if (sp.maxTotalHeightPercent !== undefined) {
-    if (typeof sp.maxTotalHeightPercent !== 'number' || sp.maxTotalHeightPercent < 0.2 || sp.maxTotalHeightPercent > 0.8) {
+    if (typeof sp.maxTotalHeightPercent !== 'number' || !Number.isFinite(sp.maxTotalHeightPercent) || sp.maxTotalHeightPercent < 0.2 || sp.maxTotalHeightPercent > 0.8) {
       throw new ValidationError(`${path}.maxTotalHeightPercent`, 'maxTotalHeightPercent must be a number between 0.2 and 0.8', sp.maxTotalHeightPercent);
     }
   }
