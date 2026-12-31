@@ -326,6 +326,109 @@ function groupColumns(cols) {
     if (centers7.length < 1 || labels7 < 20) throw new Error('DPR2 daily grid/labels missing: lines=' + centers7.length + ' labels=' + labels7);
     chart7.destroy();
 
+    // ---- AX-21: interrupted intraday grid density + pane alignment (DPR 1) ----
+    function gapBarsX(n, before, gapMs, interval, start) {
+      const out = [];
+      const push = (time, i) => { const open = 100 + i * 0.1; out.push({ time, open, high: open + 1, low: open - 1, close: open + 0.5, volume: 10 + (i % 5) }); };
+      for (let i = 0; i < before; i++) push(start + i * interval, i);
+      const afterStart = start + before * interval + gapMs;
+      for (let i = before; i < n; i++) push(afterStart + (i - before) * interval, i);
+      return out;
+    }
+    const gapBars8 = gapBarsX(100, 50, 64.5 * 3600000, 60000, Date.UTC(2026, 0, 2));
+    const div8 = addDiv(800, 400);
+    const chart8 = AxonCharts.createChart(div8, {
+      devicePixelRatio: 1,
+      layout: { background: '#000000', textColor: '#ff0000' },
+      grid: { show: true, vertLines: { show: true, color: '#00ff00', width: 2 }, horzLines: { color: '#333333' } },
+      series: { upColor: '#ffffff', downColor: '#ff0000' },
+      rsi: { show: true, color: '#aa00ff' },
+      macd: { show: true, macdColor: '#ff00ff', signalColor: '#ff8800', histogramUpColor: '#ff00ff', histogramDownColor: '#aa00ff' },
+      timeScale: { timezone: 'UTC' }
+    });
+    chart8.setData(gapBars8);
+    chart8.resize(800, 400);
+    chart8.timeScale().setBarSpacing(11);
+    chart8.scrollToLatest();
+    await raf(); await raf();
+    const s8 = chart8.state;
+    const chartW8 = s8.w - s8.axisWidth;
+    const bottomEdge8 = s8.h - s8.bottomMargin;
+    const img8 = readCanvas(chart8.bgCanvas);
+    const mainGreenCols8 = [], paneGreenCols8 = [];
+    for (let x = 0; x < chartW8; x++) {
+      if (count(img8, greenPx, x, s8.topMargin, x + 1, s8.chartBottom - 4) > 20) mainGreenCols8.push(x);
+      if (count(img8, greenPx, x, s8.chartBottom + 4, x + 1, bottomEdge8 - 4) > 8) paneGreenCols8.push(x);
+    }
+    const mainCenters8 = groupColumns(mainGreenCols8);
+    if (mainCenters8.length < 2 || mainCenters8.length > 10) throw new Error('AX21 interrupted grid line count invalid: ' + mainCenters8.length + ' centers=' + JSON.stringify(mainCenters8));
+    for (const px of paneGreenCols8) {
+      if (!mainCenters8.some(c => Math.abs(c - px) <= 2)) throw new Error('AX21 pane-only misaligned grid column at x=' + px);
+    }
+    for (const c of mainCenters8) {
+      const cx = Math.round(c);
+      const cont = count(img8, greenPx, cx - 1, s8.chartBottom + 4, cx + 2, bottomEdge8 - 4);
+      if (cont < 6) throw new Error('AX21 main grid line not continuous through panes at x=' + c + ' (green=' + cont + ')');
+    }
+    const xGapA8 = 49 * s8.barWidth + s8.offsetX + s8.barWidth / 2;
+    const xGapB8 = 50 * s8.barWidth + s8.offsetX + s8.barWidth / 2;
+    let gapCols8 = 0;
+    for (let x = Math.floor(Math.min(xGapA8, xGapB8)) - 2; x <= Math.ceil(Math.max(xGapA8, xGapB8)) + 2; x++) {
+      if (x < 0 || x >= chartW8) continue;
+      if (count(img8, greenPx, x, s8.topMargin, x + 1, s8.chartBottom) > 20) gapCols8++;
+    }
+    if (gapCols8 > 5) throw new Error('AX21 dense grid band inside artificial gap: ' + gapCols8 + ' green columns');
+    const labels8 = count(img8, redPx, 0, bottomEdge8 + 1, chartW8, s8.h);
+    if (labels8 < 20) throw new Error('AX21 interrupted chart missing time labels: ' + labels8);
+    chart8.destroy();
+
+    // ---- AX-21: interrupted intraday grid density + pane alignment (DPR 2) ----
+    const div9 = addDiv(400, 200);
+    const chart9 = AxonCharts.createChart(div9, {
+      devicePixelRatio: 2,
+      layout: { background: '#000000', textColor: '#ff0000' },
+      grid: { show: true, vertLines: { show: true, color: '#00ff00', width: 2 }, horzLines: { color: '#333333' } },
+      series: { upColor: '#ffffff', downColor: '#ff0000' },
+      rsi: { show: true, color: '#aa00ff' },
+      timeScale: { timezone: 'UTC' }
+    });
+    chart9.setData(gapBarsX(65, 50, 64.5 * 3600000, 60000, Date.UTC(2026, 0, 2)));
+    chart9.resize(400, 200);
+    chart9.timeScale().setBarSpacing(11);
+    chart9.scrollToLatest();
+    await raf(); await raf();
+    const s9 = chart9.state;
+    const d9 = 2;
+    const chartW9 = (s9.w - s9.axisWidth) * d9;
+    const bottomEdge9 = (s9.h - s9.bottomMargin) * d9;
+    const img9 = readCanvas(chart9.bgCanvas);
+    const mainGreenCols9 = [], paneGreenCols9 = [];
+    for (let x = 0; x < chartW9; x++) {
+      if (count(img9, greenPx, x, s9.topMargin * d9, x + 1, s9.chartBottom * d9 - 4) > 20) mainGreenCols9.push(x);
+      if (count(img9, greenPx, x, s9.chartBottom * d9 + 4, x + 1, bottomEdge9 - 4) > 8) paneGreenCols9.push(x);
+    }
+    const mainCenters9 = groupColumns(mainGreenCols9);
+    if (mainCenters9.length < 1 || mainCenters9.length > 10) throw new Error('AX21 DPR2 interrupted grid line count invalid: ' + mainCenters9.length + ' centers=' + JSON.stringify(mainCenters9));
+    for (const px of paneGreenCols9) {
+      if (!mainCenters9.some(c => Math.abs(c - px) <= 3)) throw new Error('AX21 DPR2 pane-only misaligned grid column at x=' + px);
+    }
+    for (const c of mainCenters9) {
+      const cx = Math.round(c);
+      const cont = count(img9, greenPx, cx - 2, s9.chartBottom * d9 + 4, cx + 3, bottomEdge9 - 4);
+      if (cont < 12) throw new Error('AX21 DPR2 main grid line not continuous through pane at x=' + c + ' (green=' + cont + ')');
+    }
+    const xGapA9 = (49 * s9.barWidth + s9.offsetX + s9.barWidth / 2) * d9;
+    const xGapB9 = (50 * s9.barWidth + s9.offsetX + s9.barWidth / 2) * d9;
+    let gapCols9 = 0;
+    for (let x = Math.floor(Math.min(xGapA9, xGapB9)) - 4; x <= Math.ceil(Math.max(xGapA9, xGapB9)) + 4; x++) {
+      if (x < 0 || x >= chartW9) continue;
+      if (count(img9, greenPx, x, s9.topMargin * d9, x + 1, s9.chartBottom * d9) > 20) gapCols9++;
+    }
+    if (gapCols9 > 10) throw new Error('AX21 DPR2 dense grid band inside artificial gap: ' + gapCols9 + ' green columns');
+    const labels9 = count(img9, redPx, 0, bottomEdge9 + 1, chartW9, s9.h * d9);
+    if (labels9 < 20) throw new Error('AX21 DPR2 interrupted chart missing time labels: ' + labels9);
+    chart9.destroy();
+
     window.__SMOKE__.result = {
       ok: true, dims, nonZero, dpr2: true,
       volumeFrames: framesLog,
@@ -333,7 +436,7 @@ function groupColumns(cols) {
       afterTickFrames,
       budget: budget.mainChartPercent,
       dailyGridLines: gridCenters.length, dailyLabelPixels: labelPixels,
-      alignedMainLines: mainCenters.length, misalignedPaneColumns: 0, dpr2Volume: m6.pane, dpr2GridLines: centers7.length, dpr2LabelPixels: labels7
+      alignedMainLines: mainCenters.length, misalignedPaneColumns: 0, dpr2Volume: m6.pane, dpr2GridLines: centers7.length, dpr2LabelPixels: labels7, gapGridLines: mainCenters8.length, gapGapCols: gapCols8, gapDpr2GridLines: mainCenters9.length, gapDpr2GapCols: gapCols9
     };
     window.__SMOKE__.ready = true;
   } catch (e) {

@@ -2,9 +2,41 @@ import { niceTicks } from '../utils/math.js';
 import { LAYOUT } from '../core/layout.js';
 import { PriceFormatter } from '../utils/formatter.js';
 import { chooseCalendarStep, calendarBoundaries, robustBarInterval } from '../utils/calticks.js';
+import type { CalStep } from '../utils/calticks.js';
 import { indexToTime, timeToIndex } from '../utils/timeMapping.js';
 import { priceToY, yToPrice, deriveVisibleStartIdx, indexToX, xToIndex } from '../utils/projection.js';
 import { IChart } from '../types/index.js';
+
+/** Minimum horizontal separation (px) between vertical grid lines. */
+const MIN_GRID_SPACING = 12;
+
+interface BoundaryCandidate {
+  t: number;
+  x: number;
+  priority: number;
+}
+
+/** Approximate duration of a calendar step (ms) for density estimation. */
+function stepApproxMs(step: CalStep): number {
+  if (step.kind === 'time') return step.ms;
+  if (step.kind === 'day') return step.n * 86400000;
+  return step.n * 30.44 * 86400000;
+}
+
+/**
+ * Visual importance of a calendar boundary: year > month > day > intraday.
+ * Used to choose which boundaries survive when several map to a compressed
+ * screen region (e.g. long market-data gaps).
+ */
+function boundaryPriority(t: number, tz?: string): number {
+  const p = PriceFormatter.getWallParts(t, tz);
+  if (p.hour === 0 && p.minute === 0 && p.second === 0) {
+    if (p.month === 1 && p.day === 1) return 4;
+    if (p.day === 1) return 3;
+    return 2;
+  }
+  return 1;
+}
 
 /**
  * Handles price and time axis rendering
@@ -149,11 +181,96 @@ export class Axes {
     let lastLabelX = -Infinity;
     let lastLabelRight = -Infinity;
 
-    // 7. Single walk over calendar boundaries: grid lines at every boundary,
-    //    labels at boundaries that survive spacing/overlap suppression.
+    // 7. Generate candidate calendar boundaries. Large missing-data gaps are
+    //    compressed into one candle slot by the actual-timestamp mapping; do
+    //    not enumerate every fine-grained calendar tick inside them. For a
+    //    dense gap keep only meaningful calendar transitions (day/month/year).
+    const times = new Set<number>();
+    const addRange = (start: number, end: number): void => {
+      if (end < start) return;
+      for (const t of calendarBoundaries(start, end, step, tz)) times.add(t);
+    };
+    const addDenseGapCandidates = (gapStart: number, gapEnd: number): void => {
+      const firstIn = (unitStep: CalStep, windowMs: number): number | null => {
+        const end = Math.min(gapEnd, gapStart + windowMs);
+        for (const t of calendarBoundaries(gapStart, end, unitStep, tz)) return t;
+        return null;
+      };
+      const day = firstIn({ kind: 'day', n: 1 }, 3 * 86400000);
+      if (day !== null) times.add(day);
+      const month = firstIn({ kind: 'month', n: 1 }, 40 * 86400000);
+      if (month !== null) times.add(month);
+      const year = firstIn({ kind: 'month', n: 12 }, 372 * 86400000);
+      if (year !== null) times.add(year);
+    };
+
+    const stepMs = stepApproxMs(step);
+    const startI = Math.max(0, Math.floor(firstGridIdx));
+    const endI = Math.min(data.length - 1, Math.ceil(lastGridIdx));
+    const denseGaps: Array<[number, number]> = [];
+    for (let i = startI; i < endI; i++) {
+      const gapStart = data[i].time;
+      const gapEnd = data[i + 1].time;
+      if (!(gapEnd > gapStart)) continue;
+      const gapMs = gapEnd - gapStart;
+      const estimatedBoundaries = gapMs / stepMs;
+      if (estimatedBoundaries >= 2 && (barWidth / estimatedBoundaries) < MIN_GRID_SPACING) {
+        denseGaps.push([gapStart, gapEnd]);
+      }
+    }
+
+    let cursor = firstVirtualTime;
+    for (const [gs, ge] of denseGaps) {
+      const gapStart = Math.max(gs, firstVirtualTime, cursor);
+      const gapEnd = Math.min(ge, lastVirtualTime);
+      if (gapEnd <= gapStart) continue;
+      if (gapStart > cursor) addRange(cursor, gapStart);
+      addDenseGapCandidates(gapStart, gapEnd);
+      cursor = gapEnd;
+      if (cursor >= lastVirtualTime) break;
+    }
+    if (cursor <= lastVirtualTime) addRange(cursor, lastVirtualTime);
+
+    const sortedTimes = Array.from(times).sort((a, b) => a - b);
+    const candidates: BoundaryCandidate[] = sortedTimes.map(t => ({
+      t,
+      x: indexToX(timeToIndex(data, t, interval), this.chart.state),
+      priority: 0
+    }));
+
+    // 8. Screen-space density protection with significance priority: when
+    //    boundaries compete for the same compressed screen region, keep
+    //    year/month/day transitions over arbitrary intraday ticks, and never
+    //    draw lines closer than MIN_GRID_SPACING pixels. The common regular
+    //    dataset path has no spacing conflicts and skips priority calculation
+    //    (which inspects wall-clock calendar parts per boundary).
+    const xOrder = [...candidates].sort((a, b) => a.x - b.x);
+    let crowded = false;
+    for (let i = 1; i < xOrder.length; i++) {
+      if (xOrder[i].x - xOrder[i - 1].x < MIN_GRID_SPACING) { crowded = true; break; }
+    }
+    let selected: BoundaryCandidate[];
+    if (!crowded) {
+      selected = candidates;
+    } else {
+      for (const c of candidates) c.priority = boundaryPriority(c.t, tz);
+      selected = [];
+      const byPriority = [...candidates].sort((a, b) => (b.priority - a.priority) || (a.t - b.t));
+      for (const c of byPriority) {
+        let overlaps = false;
+        for (const s of selected) {
+          if (Math.abs(s.x - c.x) < MIN_GRID_SPACING) { overlaps = true; break; }
+        }
+        if (!overlaps) selected.push(c);
+      }
+      selected.sort((a, b) => a.t - b.t);
+    }
+
+    // 9. Draw selected grid lines and labels (labels keep their own 40px
+    //    spacing/overlap suppression).
     let prevBoundaryTime: number | null = null;
-    for (const t of calendarBoundaries(firstVirtualTime, lastVirtualTime, step, tz)) {
-      const x = indexToX(timeToIndex(data, t, interval), this.chart.state);
+    for (const c of selected) {
+      const { t, x } = c;
       if (x < -100 || x > chartWidth + 100) { prevBoundaryTime = t; continue; }
       if (x >= 0 && x <= chartWidth) {
         if (drawVertLines) {

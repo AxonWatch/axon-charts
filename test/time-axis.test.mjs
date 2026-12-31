@@ -448,3 +448,295 @@ test('AX-20: regular continuous datasets preserve existing uniform grid placemen
   }
   chart.destroy();
 });
+
+
+// ---- AX-21 helpers ----
+function makeGapBars(count, before, gapMs, opts = {}) {
+  const { interval = 60000, start = Date.UTC(2026, 0, 2) } = opts;
+  const out = [];
+  const push = (time, i) => {
+    const open = 100 + i * 0.1;
+    out.push({ time, open, high: open + 1, low: open - 1, close: open + 0.5, volume: 10 + (i % 5) });
+  };
+  for (let i = 0; i < before; i++) push(start + i * interval, i);
+  const afterStart = start + before * interval + gapMs;
+  for (let i = before; i < count; i++) push(afterStart + (i - before) * interval, i);
+  return out;
+}
+
+function assertGridSpacing(lines, minimum = 12, label = '') {
+  const sorted = [...lines].sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length; i++) {
+    assert.ok(sorted[i] - sorted[i - 1] >= minimum - 1e-6,
+      `${label} grid lines too close: ${sorted[i - 1]} and ${sorted[i]} (diff ${sorted[i] - sorted[i - 1]})`);
+  }
+}
+
+function timeAtGridX(chart, bars, interval, x) {
+  const s = chart.state;
+  const idx = (x - s.offsetX - s.barWidth / 2) / s.barWidth;
+  return testIndexToTime(bars, idx, interval);
+}
+function gridXForTime(chart, bars, interval, time) {
+  const s = chart.state;
+  const idx = testTimeToIndex(bars, time, interval);
+  return idx * s.barWidth + s.offsetX + s.barWidth / 2;
+}
+
+
+test('AX-21: weekend closure on a one-minute chart renders bounded, spaced grid lines', () => {
+  const gapMs = 64.5 * 3600000;
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start: Date.UTC(2026, 0, 2) });
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  chart.timeScale().setBarSpacing(11);
+  chart.scrollToLatest();
+  clearOps(); chart.render();
+  const s = chart.state;
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  const labels = captureTimeLabelTexts(chart);
+  // Continuous 1-minute comparator for the same width/spacing
+  const cont = createChart({ timeScale: { timezone: 'UTC' } }, makeBars(100, { interval: 60000, start: Date.UTC(2026, 0, 2) }));
+  cont.timeScale().setBarSpacing(11);
+  cont.scrollToLatest();
+  clearOps(); cont.render();
+  const contLines = captureVerticalGridSegmentsFiltered(cont);
+  assert.ok(contLines.length > 0);
+  assert.ok(lines.length > 0, 'grid lines expected');
+  assert.ok(lines.length <= 8, `weekend gap grid lines bounded, got ${lines.length}: ${JSON.stringify(lines)}`);
+  assert.ok(lines.length <= contLines.length + 1,
+    `interrupted grid should not exceed continuous by more than a transition line: interrupted=${lines.length} continuous=${contLines.length}`);
+  assertGridSpacing(lines, 12, 'weekend closure');
+  assert.ok(labels.length > 0 && labels.length <= 8, `labels bounded: ${JSON.stringify(labels)}`);
+  // No dense band inside the compressed gap between candle 49 and candle 50.
+  const x49 = gridXForTime(chart, bars, 60000, bars[49].time);
+  const x50 = gridXForTime(chart, bars, 60000, bars[50].time);
+  const insideGap = lines.filter(x => x > Math.min(x49, x50) + 0.01 && x < Math.max(x49, x50) - 0.01);
+  assert.ok(insideGap.length <= 1, `at most one meaningful transition line inside gap, got ${insideGap.length}`);
+  // The Saturday midnight day transition survives as the compressed-gap marker
+  // and stays aligned with the actual-timestamp mapping.
+  const satMidnight = Date.UTC(2026, 0, 3);
+  const xSat = gridXForTime(chart, bars, 60000, satMidnight);
+  assert.ok(lines.some(x => Math.abs(x - xSat) < 0.05),
+    `Saturday midnight line expected at ${xSat}, got ${JSON.stringify(lines)}`);
+  cont.destroy();
+  chart.destroy();
+});
+
+test('AX-21: intraday overnight closure does not create a dense grid band', () => {
+  const start = Date.UTC(2026, 0, 5, 15, 0); // Monday 15:00 UTC
+  const gapMs = 16 * 3600000;
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start });
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  chart.timeScale().setBarSpacing(11);
+  chart.scrollToLatest();
+  clearOps(); chart.render();
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0 && lines.length <= 8, `overnight grid bounded, got ${lines.length}: ${JSON.stringify(lines)}`);
+  assertGridSpacing(lines, 12, 'overnight closure');
+  // Midnight inside the overnight gap is retained as a single transition.
+  const midnight = Date.UTC(2026, 0, 6);
+  const xMid = gridXForTime(chart, bars, 60000, midnight);
+  assert.ok(lines.some(x => Math.abs(x - xMid) < 0.05),
+    `overnight day transition expected at ${xMid}, got ${JSON.stringify(lines)}`);
+  chart.destroy();
+});
+
+test('AX-21: a single missing intraday candle preserves alignment without extra grid density', () => {
+  const full = makeBars(120, { interval: 60000, start: Date.UTC(2026, 0, 2) });
+  const missing = full.filter((_, i) => i !== 60); // skip 01:00 candle
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, missing);
+  chart.timeScale().setBarSpacing(11);
+  chart.scrollToLatest();
+  clearOps(); chart.render();
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0 && lines.length <= 9, `missing-candle grid bounded: ${lines.length}`);
+  assertGridSpacing(lines, 12, 'missing intraday candle');
+  // 01:00 is missing from the data; mapping interpolates halfway between 00:59 and 01:01.
+  const expectedIdx = testTimeToIndex(missing, Date.UTC(2026, 0, 2, 1, 0), 60000);
+  assert.ok(Math.abs(expectedIdx - 59.5) < 1e-9, 'missing candle maps between neighbors: ' + expectedIdx);
+  const xBoundary = gridXForTime(chart, missing, 60000, Date.UTC(2026, 0, 2, 1, 0));
+  assert.ok(lines.some(x => Math.abs(x - xBoundary) < 0.05),
+    `missing-candle boundary expected at ${xBoundary}, got ${JSON.stringify(lines)}`);
+  // A later existing candle stays exactly aligned with its own calendar boundary.
+  const xLater = gridXForTime(chart, missing, 60000, Date.UTC(2026, 0, 2, 1, 30));
+  assert.ok(lines.some(x => Math.abs(x - xLater) < 0.05), 'later candle boundary aligned');
+  const idxLater = testTimeToIndex(missing, Date.UTC(2026, 0, 2, 1, 30), 60000);
+  assert.ok(Math.abs(idxLater - Math.round(idxLater)) < 1e-9, 'existing candle boundary maps to exact candle index');
+  chart.destroy();
+});
+
+test('AX-21: missing trading holidays in daily data keep actual-date alignment and spacing', () => {
+  const barsData = [];
+  for (let d = 0; d < 60; d++) {
+    const t = Date.UTC(2026, 0, 1 + d);
+    const dow = new Date(t).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    const day = new Date(t).getUTCDate();
+    if (day === 19) continue; // MLK holiday Monday
+    barsData.push({ time: t, open: 100 + d, high: 101 + d, low: 99 + d, close: 100.5 + d, volume: 10 });
+  }
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, barsData);
+  const iFrom = barsData.findIndex(b => b.time === Date.UTC(2026, 0, 12));
+  const iTo = barsData.findIndex(b => b.time === Date.UTC(2026, 0, 23));
+  chart.timeScale().setVisibleRange(barsData[iFrom].time, barsData[iTo].time);
+  chart.refreshAutoScrollState();
+  clearOps(); chart.render();
+  const s = chart.state;
+  const interval = medianInterval(barsData);
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0 && lines.length <= 16, `holiday daily grid bounded: ${lines.length}`);
+  assertGridSpacing(lines, 12, 'holiday daily');
+  // Every drawn line maps back to a local midnight calendar date via the actual mapping.
+  for (const x of lines) {
+    const ts = timeAtGridX(chart, barsData, interval, x);
+    const p = wallParts(ts, 'UTC');
+    assert.ok(Math.abs(ts - Date.UTC(p.year, p.month - 1, p.day)) < 2000,
+      `grid line should map to a local midnight: ${new Date(ts).toISOString()}`);
+  }
+  // Missing holiday Monday Jan 19 interpolates between Fri Jan 16 and Tue Jan 20.
+  const xHoliday = gridXForTime(chart, barsData, interval, Date.UTC(2026, 0, 19));
+  assert.ok(xHoliday >= 0 && xHoliday <= s.w - s.axisWidth);
+  assert.ok(lines.some(x => Math.abs(x - xHoliday) < 0.05),
+    `holiday boundary expected at ${xHoliday}, got ${JSON.stringify(lines)}`);
+  // No date drift: each line timestamp is within 2 ms of the midnight it represents.
+  const chartW = s.w - s.axisWidth;
+  for (const x of lines) {
+    if (x < 0 || x > chartW) continue;
+    const ts = timeAtGridX(chart, barsData, interval, x);
+    const p = wallParts(ts, 'UTC');
+    const midnight = Date.UTC(p.year, p.month - 1, p.day);
+    // Re-map the exact midnight: grid x must equal its actual-timestamp coordinate.
+    const xAgain = gridXForTime(chart, barsData, interval, midnight);
+    assert.ok(Math.abs(xAgain - x) < 0.05, `no accumulated drift at ${new Date(midnight).toISOString()}`);
+  }
+  const labels = captureTimeLabelTexts(chart);
+  assert.ok(labels.length > 0);
+  chart.destroy();
+});
+
+test('AX-21: long multi-year market-data interruption is bounded and preserves year transition', () => {
+  const start = Date.UTC(2026, 0, 2);
+  const gapMs = Date.UTC(2027, 0, 2) - (start + 50 * 60000); // one-year outage
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start });
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  chart.timeScale().setBarSpacing(11);
+  chart.scrollToLatest();
+  clearOps(); chart.render();
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0 && lines.length <= 8,
+    `one-year gap must not enumerate every calendar tick; got ${lines.length} lines`);
+  assertGridSpacing(lines, 12, 'one-year gap');
+  // Jan 1 2027 year transition is chosen as the meaningful transition in the gap.
+  const xYear = gridXForTime(chart, bars, 60000, Date.UTC(2027, 0, 1));
+  assert.ok(lines.some(x => Math.abs(x - xYear) < 0.05),
+    `year transition expected at ${xYear}, got ${JSON.stringify(lines)}`);
+  // The transition maps back to the actual year boundary timestamp.
+  const x = lines.reduce((best, v) => Math.abs(v - xYear) < Math.abs(best - xYear) ? v : best, lines[0]);
+  const ts = timeAtGridX(chart, bars, 60000, x);
+  assert.ok(Math.abs(ts - Date.UTC(2027, 0, 1)) < 2000, 'year transition timestamp: ' + new Date(ts).toISOString());
+  chart.destroy();
+});
+
+test('AX-21: interrupted intraday grid stays bounded and aligned across zoom levels', () => {
+  const gapMs = 64.5 * 3600000;
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start: Date.UTC(2026, 0, 2) });
+  for (const spacing of [4, 11, 24, 60, 120]) {
+    const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+    chart.timeScale().setBarSpacing(spacing);
+    chart.scrollToLatest();
+    clearOps(); chart.render();
+    const lines = captureVerticalGridSegmentsFiltered(chart);
+    const labels = captureTimeLabelTexts(chart);
+    assert.ok(lines.length >= 1, `zoom ${spacing} lines`);
+    assert.ok(lines.length <= 20, `zoom ${spacing} lines bounded, got ${lines.length}`);
+    assertGridSpacing(lines, 12, `zoom ${spacing}`);
+    assert.ok(labels.length > 0 && labels.length <= 20, `zoom ${spacing} labels bounded`);
+    chart.destroy();
+  }
+});
+
+test('AX-21: weekend closure grid density and transitions hold across explicit timezones', () => {
+  const gapMs = 64.5 * 3600000;
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start: Date.UTC(2026, 0, 2) });
+  for (const tz of ['UTC', 'America/New_York', 'Europe/Athens', 'Asia/Kolkata']) {
+    const chart = createChart({ timeScale: { timezone: tz } }, bars);
+    chart.timeScale().setBarSpacing(11);
+    chart.scrollToLatest();
+    clearOps(); chart.render();
+    const lines = captureVerticalGridSegmentsFiltered(chart);
+    assert.ok(lines.length > 0 && lines.length <= 8, `${tz} grid bounded: ${lines.length}`);
+    assertGridSpacing(lines, 12, tz);
+    let foundMidnight = false;
+    for (const x of lines) {
+      const ts = timeAtGridX(chart, bars, 60000, x);
+      const p = wallParts(ts, tz);
+      if (p.minute === 0 && p.second === 0 && p.hour === 0) foundMidnight = true;
+      const minutes = p.hour * 60 + p.minute + p.second / 60;
+      const mod = ((minutes % 10) + 10) % 10;
+      assert.ok(mod < 0.05 || mod > 9.95, `${tz} line at ${new Date(ts).toISOString()} is not a 10-minute local boundary`);
+    }
+    assert.ok(foundMidnight, `${tz} should retain a local midnight transition in the gap`);
+    chart.destroy();
+  }
+});
+
+test('AX-21: interrupted vertical grid is identical with main-only and active indicator panes', () => {
+  const gapMs = 64.5 * 3600000;
+  const bars = makeGapBars(100, 50, gapMs, { interval: 60000, start: Date.UTC(2026, 0, 2) });
+  const base = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  base.timeScale().setBarSpacing(11);
+  base.scrollToLatest();
+  clearOps(); base.render();
+  const baseLines = captureVerticalSegments(base).filter(s => Math.abs(s.y0) < 0.01).map(s => s.x);
+  base.destroy();
+
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, bars);
+  chart.timeScale().setBarSpacing(11);
+  chart.scrollToLatest();
+  chart.setOptions({ volume: { show: true }, rsi: { show: true }, macd: { show: true } });
+  clearOps(); chart.render();
+  const segs = captureVerticalSegments(chart);
+  const mainSegs = segs.filter(s => Math.abs(s.y0) < 0.01);
+  const paneSegs = segs.filter(s => s.y0 > 0);
+  assert.ok(mainSegs.length > 0);
+  assert.equal(paneSegs.length, 0, 'sub-panes do not draw duplicate vertical grid lines');
+  assert.deepEqual(mainSegs.map(s => s.x), baseLines, 'pane activation must not change vertical grid positions');
+  assertGridSpacing(baseLines, 12, 'interrupted panes');
+  chart.destroy();
+});
+
+test('AX-21: variable-length monthly datasets with missing months stay bounded and aligned', () => {
+  const monthly = [];
+  let idx = 0;
+  for (let y = 2024; y <= 2027; y++) {
+    for (let m = 0; m < 12; m++) {
+      // Skip 13 consecutive months to create a long monthly outage.
+      if (y === 2025 && m >= 3 && m <= 12) continue;
+      if (y === 2026 && m < 3) continue;
+      const open = 100 + idx++;
+      monthly.push({ time: Date.UTC(y, m, 1), open, high: open + 1, low: open - 1, close: open + 0.5, volume: 10 });
+    }
+  }
+  const chart = createChart({ timeScale: { timezone: 'UTC' } }, monthly);
+  chart.timeScale().setVisibleRange(monthly[0].time, monthly[monthly.length - 1].time);
+  chart.refreshAutoScrollState();
+  clearOps(); chart.render();
+  const s = chart.state;
+  const interval = medianInterval(monthly);
+  const lines = captureVerticalGridSegmentsFiltered(chart);
+  assert.ok(lines.length > 0 && lines.length <= 12, `monthly outage grid bounded: ${lines.length}`);
+  assertGridSpacing(lines, 12, 'monthly outage');
+  for (const x of lines) {
+    const ts = timeAtGridX(chart, monthly, interval, x);
+    const p = wallParts(ts, 'UTC');
+    assert.equal(p.day, 1, `monthly grid line must be a month start: ${new Date(ts).toISOString()}`);
+    assert.equal(p.hour, 0); assert.equal(p.minute, 0); assert.equal(p.second, 0);
+  }
+  // The year transition entering 2026 is present and aligned at the compressed gap.
+  const xYear = gridXForTime(chart, monthly, interval, Date.UTC(2026, 0, 1));
+  if (xYear >= 0 && xYear <= s.w - s.axisWidth) {
+    assert.ok(lines.some(x => Math.abs(x - xYear) < 0.05),
+      `monthly year transition expected at ${xYear}, got ${JSON.stringify(lines)}`);
+  }
+  chart.destroy();
+});

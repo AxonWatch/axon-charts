@@ -109,14 +109,21 @@ export class PriceFormatter {
    * Check if a timezone string is valid for use with Intl.DateTimeFormat.
    * Returns false for invalid IANA names without throwing.
    */
+  private static validTimezoneCache = new Map<string, boolean>();
+
   static isValidTimezone(tz?: string): boolean {
     if (!tz) return false;
+    const cached = PriceFormatter.validTimezoneCache.get(tz);
+    if (cached !== undefined) return cached;
+    let valid = true;
     try {
       new Intl.DateTimeFormat('en', { timeZone: tz });
-      return true;
     } catch {
-      return false;
+      valid = false;
     }
+    if (PriceFormatter.validTimezoneCache.size > 64) PriceFormatter.validTimezoneCache.clear();
+    PriceFormatter.validTimezoneCache.set(tz, valid);
+    return valid;
   }
 
   private static dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
